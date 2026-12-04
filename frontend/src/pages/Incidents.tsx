@@ -9,6 +9,7 @@ import { can, useAuth } from "../auth";
 import { useApp } from "../store";
 import type { Incident } from "../types";
 import { ScoresPanel } from "../components/Scores";
+import { AiAtWork } from "../components/AiAtWork";
 import { BurnMeter, Card, CountUp, SevChip, StatusTag, WorkflowRail, pct, useToast } from "../ui";
 
 export function stageOf(status: string): { active: number; done: number; failedAt: number | null } {
@@ -255,6 +256,8 @@ export function Detail({ inc, role, act, onAsk }: {
           </div>
         )}
       </Card>
+
+      {inc.ai_at_work && <AiAtWork ai={inc.ai_at_work} semantic={scores?.cosine?.chosen_cause_semantic} />}
 
       <ScoresPanel s={scores} kind="incident" onAsk={onAsk} i={5} />
 

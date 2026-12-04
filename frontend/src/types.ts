@@ -46,6 +46,7 @@ export interface Incident {
   recovery?: { verified: boolean; method: string } | null;
   history?: HistoryEvent[];
   learning?: Learning;
+  ai_at_work?: any;
 }
 
 export interface Learning {

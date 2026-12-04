@@ -108,12 +108,14 @@ export function ScoresPanel({ s, kind, onAsk, i = 0 }: { s: any; kind: "incident
             <ScoreBar key={k} label={`${c.ref} · ${c.object ?? c.source} ${c.field ?? c.change ?? ""}`} value={c.cosine}
               highlight={kind === "incident" ? c.chosen_by_rules : k === 0 && (c.relevance ?? 0) >= 3}
               sub={[kind === "incident" ? (c.chosen_by_rules ? "chosen by rules" : "") : `mechanism relevance ${c.relevance}`,
+                    c.semantic_cosine != null ? `semantic (MiniLM) ${c.semantic_cosine}` : "",
                     c.change_onset_r != null ? `change-onset r ${c.change_onset_r}` : "",
                     c.shared_terms?.length ? `shared: ${c.shared_terms.join(", ")}` : "no shared terms"].filter(Boolean).join(" · ")} />
           )) : <div className="text-xs text-slate-500">no candidate changes</div>}
           {kind === "incident" && s.cosine.similar_incidents?.length > 0 && <>
             <div className="label mt-3 mb-1">similar incidents (cosine of signatures)</div>
-            {s.cosine.similar_incidents.slice(0, 3).map((x: any) => <ScoreBar key={x.id} label={`${x.id} · ${x.title}`} value={x.cosine} />)}
+            {s.cosine.similar_incidents.slice(0, 3).map((x: any) => <ScoreBar key={x.id} label={`${x.id} · ${x.title}`} value={x.semantic_cosine ?? x.cosine}
+              sub={x.semantic_cosine != null ? `semantic ${x.semantic_cosine} · words ${x.cosine}` : `words ${x.cosine}`} />)}
           </>}
           <div className="mt-2 text-[11px] text-slate-500">{s.cosine.method}</div>
         </div>

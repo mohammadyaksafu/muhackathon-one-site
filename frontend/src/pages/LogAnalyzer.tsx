@@ -279,6 +279,35 @@ function Report({ rep, focus, setFocus, onAsk }: { rep: any; focus: number | nul
         </div>
       </Card>}
 
+      {rep.ml && <Card title="Local ML reading (M2) — ML proposes, rules verify" icon={<Binary size={16} />}
+        subtitle={rep.ml.available ? `${rep.ml.model} · reads only lines no rule matched` : rep.ml.note}>
+        {rep.ml.available && <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-line bg-ink-900/40 p-3 text-xs">
+            <div className="label">lines read by ML</div>
+            <div className="mt-1 text-xl font-bold text-white">{rep.ml.classified.toLocaleString()}</div>
+            <div className="text-slate-500">{rep.ml.unmatched_lines} error/warn lines had no rule match · {rep.ml.distinct_signatures} distinct messages</div>
+            <div className="label mt-3">agreement with rules</div>
+            <div className="mt-1 text-sm text-slate-200">{rep.ml.agreement_with_rules.rate == null ? "n/a" : `${(rep.ml.agreement_with_rules.rate * 100).toFixed(0)}%`}
+              <span className="text-slate-500"> on {rep.ml.agreement_with_rules.checked} rule-matched lines</span></div>
+          </div>
+          <div className="rounded-xl border border-line bg-ink-900/40 p-3 text-xs">
+            <div className="label">accepted by the verifier</div>
+            {rep.ml.accepted.length ? rep.ml.accepted.map((a: any) => (
+              <div key={a.mechanism} className="mt-1.5">
+                <div className="font-semibold text-good">✓ {a.mechanism} <span className="font-normal text-slate-400">· {a.count} lines · model score {a.mean_model_score} · {a.confidence}</span></div>
+                <div className="flex flex-wrap gap-1 pt-1">{a.lines.slice(0, 8).map((n: number) => <button key={n} className="mono-code" onClick={() => scrollTo(n)}>L{n}</button>)}</div>
+              </div>)) : <div className="mt-1 text-slate-500">no ML proposal passed the checks</div>}
+          </div>
+          <div className="rounded-xl border border-line bg-ink-900/40 p-3 text-xs">
+            <div className="label">rejected ({rep.ml.rejected_total})</div>
+            {rep.ml.rejected.length ? rep.ml.rejected.slice(0, 6).map((r: any, k: number) => (
+              <div key={k} className="mt-1 text-slate-400"><span className="text-sev2">✗ {r.label}</span> L{r.line} — <b className="text-slate-300">{r.guard}</b>: {r.reason}</div>))
+              : <div className="mt-1 text-slate-500">nothing rejected</div>}
+            <div className="mt-3 text-[11px] text-slate-500">checks: known mechanism · model score ≥ {rep.ml.verifier_rules.min_model_score} · Envoy flag wins · ≥ {rep.ml.verifier_rules.min_agreeing_lines} agreeing lines · ML alone ≤ {rep.ml.verifier_rules.max_confidence}</div>
+          </div>
+        </div>}
+      </Card>}
+
       {/* timeline */}
       {rep.timeline?.length > 1 && <Timeline data={rep.timeline} onset={rep.onset} />}
 
@@ -294,6 +323,7 @@ function Report({ rep, focus, setFocus, onAsk }: { rep: any; focus: number | nul
                     className={`rounded-xl border p-3.5 ${root ? "border-accent/50 bg-accent/[.07]" : "border-line bg-ink-900/40"} ${f.explained_by ? "ml-6" : ""}`}>
                     <div className="flex flex-wrap items-center gap-2">
                       {root && <span className="chip border-accent/50 bg-accent/15 text-accent-soft">ROOT CAUSE</span>}
+                      {f.source === "ml" && <span className="chip border-accent-cyan/50 bg-accent-cyan/10 text-accent-cyan" title="read by the local ML model and accepted by the rule verifier">ML · verified</span>}
                       {f.explained_by && <span className="text-[11px] text-slate-500">↳ symptom of {f.explained_by.replace(/_/g, " ")}</span>}
                       <span className="font-medium text-slate-100">{f.title}</span>
                       <span className={`chip ${LAYER[f.layer] ?? LAYER.unknown}`}>{f.layer}</span>
