@@ -18,6 +18,8 @@ from app.agent import BoundedAgent
 from app.auth import authenticate, can, issue_token, verify_token
 from app.collect import CollectStage
 from app.config import exclusion_cfg, load_agent, load_slo, page_threshold, service_objective
+from app.demo_data import seed_demo
+from app.scenarios import ADVANCED, SCENARIOS, catalog
 from app.service import Conflict, IncidentService, NotFound
 from app.core.lifecycle import InvalidTransition
 
@@ -30,6 +32,19 @@ app.add_middleware(
 )
 svc = IncidentService()
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+
+
+@app.on_event("startup")
+def _seed_demo_data() -> None:
+    """Section 15: persistent demo data available on first start.
+
+    Idempotent: a kv marker prevents re-seeding; /reset clears everything
+    (and the marker) so a judge can start a clean run at any time.
+    """
+    try:
+        seed_demo(svc)
+    except Exception as e:  # noqa: BLE001 — demo seeding must never block boot
+        print(f"[demo] seed skipped: {e}")
 
 SCENARIOS = list("ABCDEFGH")
 
@@ -124,6 +139,13 @@ def slo():
 @app.get("/scenarios")
 def scenarios():
     return SCENARIOS
+
+
+@app.get("/scenario-catalog")
+def scenario_catalog():
+    """Human-facing metadata (title, blurb, what-to-watch, requirement band)
+    for every demo scenario — the console uses this instead of bare letters."""
+    return catalog()
 
 
 # ---- incidents ----
@@ -319,6 +341,13 @@ def learn_calibration(user: dict = Depends(require("read"))):
 def reset(user: dict = Depends(require("reset"))):
     svc.store.reset()
     return {"status": "reset"}
+
+
+@app.post("/reset-demo")
+def reset_demo(user: dict = Depends(require("reset"))):
+    """Wipe the store and re-seed the demo board (judge-facing reset/seed step)."""
+    r = seed_demo(svc, fresh=True)
+    return {"status": "re-seeded", **r}
 
 
 # ---- operator UI ----
