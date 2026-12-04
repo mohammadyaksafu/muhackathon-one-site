@@ -15,6 +15,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Path, Query, Request
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.adapters.fixtures import FIXTURES_DIR
 
@@ -273,8 +274,17 @@ def _prefix(request: Request) -> str:
     return p if _PREFIX_OK.match(p) else ""
 
 
+STATIC_DIR = __import__("pathlib").Path(__file__).resolve().parent / "static"
+# Swagger UI 5.17.14 and ReDoc 2.1.5 are vendored (see static/LICENSE-*), so the docs load
+# with no CDN: a venue network that blocks jsdelivr would otherwise show a blank page.
+FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E"
+           "%3Crect width='32' height='32' rx='7' fill='%2310b981'/%3E%3Ctext x='16' y='22' font-size='16' "
+           "text-anchor='middle' fill='white' font-family='sans-serif'%3ECB%3C/text%3E%3C/svg%3E")
+
+
 def install(app: FastAPI) -> None:
     """Serve /openapi.json, /docs, /docs/oauth2-redirect and /redoc, honouring X-Forwarded-Prefix."""
+    app.mount("/docs-static", StaticFiles(directory=STATIC_DIR), name="docs-static")
 
     @app.get("/openapi.json", include_in_schema=False)
     def openapi_json(request: Request):
@@ -292,6 +302,9 @@ def install(app: FastAPI) -> None:
         pre = _prefix(request)
         return get_swagger_ui_html(openapi_url=f"{pre}/openapi.json", title=f"{app.title} - API docs",
                                    oauth2_redirect_url=f"{pre}/docs/oauth2-redirect",
+                                   swagger_js_url=f"{pre}/docs-static/swagger-ui-bundle.js",
+                                   swagger_css_url=f"{pre}/docs-static/swagger-ui.css",
+                                   swagger_favicon_url=FAVICON,
                                    swagger_ui_parameters=SWAGGER_PARAMS)
 
     @app.get("/docs/oauth2-redirect", include_in_schema=False)
@@ -300,4 +313,7 @@ def install(app: FastAPI) -> None:
 
     @app.get("/redoc", include_in_schema=False)
     def redoc(request: Request) -> HTMLResponse:
-        return get_redoc_html(openapi_url=f"{_prefix(request)}/openapi.json", title=f"{app.title} - ReDoc")
+        pre = _prefix(request)
+        return get_redoc_html(openapi_url=f"{pre}/openapi.json", title=f"{app.title} - ReDoc",
+                              redoc_js_url=f"{pre}/docs-static/redoc.standalone.js",
+                              redoc_favicon_url=FAVICON, with_google_fonts=False)
