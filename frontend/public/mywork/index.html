@@ -77,7 +77,7 @@
 <header class="top"><div class="wrap">
   <div class="brand">CHA-BAGAN OPS AI <small>· my work</small></div>
   <nav class="jump">
-    <a href="#how">How it works</a><a href="#obs">Grafana · Prometheus · Loki · Tempo</a><a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
+    <a href="#how">How it works</a><a href="#sources">Data sources</a><a href="#obs">Grafana · Prometheus · Loki · Tempo</a><a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
   </nav>
 </div></header>
 
@@ -108,6 +108,12 @@
   <p class="secnote">Five walkthroughs: the solving approach for Part I, Part II and Part III, the agentic architecture and the hybrid ML architecture.
     Press <b>Play</b>, or step with ◀ ▶ (keyboard ← →). Each step lights up the parts involved, shows real numbers from the scenarios, and links to where you can see it live.</p>
   <div id="flows"></div>
+
+  <h2 class="sec" id="sources">Data sources · OpenTelemetry, Git, GitOps, Kubernetes, feature flags</h2>
+  <p class="secnote">What the platform actually reads, live from the API. <b>OpenTelemetry</b>: the OTLP traces and logs a scenario sends through the Collector (R7).
+    <b>Change history</b>: every change from the four sources R10 attributes against, with who made it and its rank. <b>Git config history</b>: the real
+    <code>git log -p</code> of the config repo, with the R11 field-level revert. Pick a scenario (I–Q).</p>
+  <div id="datasrc"></div>
 
   <h2 class="sec" id="obs">Observability stack · Grafana, Prometheus, Loki, Tempo</h2>
   <p class="secnote">The real OpenTelemetry pipeline behind R7 and R13, running next to the platform. Read-only: anyone can look, nobody can change anything.</p>
@@ -745,5 +751,6 @@
   })();
 </script>
 <script src="/mywork/flows.js" defer></script>
+<script src="/mywork/sources.js" defer></script>
 </body>
 </html>

@@ -636,6 +636,37 @@ def analysis_variants(user: dict = Depends(require("read"))):
     return [f"variant:{v}" for v in _an.VARIANTS]
 
 
+# ---- Data sources (R7 OpenTelemetry, R10 change sources, R11 Git history) ----
+@app.get("/changes/{scenario}")
+def change_history(scenario: AdvScenario, user: dict = Depends(require("read"))):
+    """Every change event of the scenario from the four sources R10 attributes against
+    (Git, GitOps controller, Kubernetes audit, feature flags), in time order, with who made it
+    (human, controller, service account, team) and its rank in the mechanism-based attribution."""
+    from app import sources
+    return _adv(lambda s: sources.change_history(_an.load_adv(s), _an.attribute_advanced(s, bias=svc.learner.attribution_bias)), scenario)
+
+
+@app.get("/otel/{scenario}")
+def otel_view(scenario: AdvScenario, user: dict = Depends(require("read"))):
+    """The OTLP traces and logs this scenario sends through the OpenTelemetry Collector:
+    counts, services, error spans, orphan spans, and a sample of spans and log records."""
+    from app import sources
+    return _adv(lambda s: sources.otel_view(_an.load_adv(s)), scenario)
+
+
+@app.get("/git/history/{scenario}")
+def git_history(scenario: SagaScenario, user: dict = Depends(require("read"))):
+    """Real `git log -p` of the config repo built from this scenario's Git change history
+    (baseline, every fixture commit, the field-level revert branch and its merge). Empty until
+    POST /remediate-saga/{scenario}/run has run once."""
+    from app.adapters.remediation.git_pr import saga_repo_history
+    sid = _saga_scenario(scenario)
+    out = saga_repo_history(sid)
+    out["scenario"] = sid
+    out["hint"] = None if out["commits"] else f"run POST /remediate-saga/{sid}/run to build the repo"
+    return out
+
+
 @app.get("/remediate-saga/{scenario}")
 def remediate_saga(scenario: SagaScenario, user: dict = Depends(require("read"))):
     return _an.remediate_saga(_saga_scenario(scenario))
@@ -920,7 +951,7 @@ _TAG_RULES = [("/auth", "auth"), ("/healthz", "health"), ("/readyz", "health"), 
               ("/scenarios", "incidents"), ("/services", "incidents"), ("/slo", "incidents"),
               ("/observe", "analysis"), ("/correlate", "analysis"), ("/attribute-advanced", "analysis"),
               ("/analysis", "analysis"), ("/remediate-saga", "analysis"), ("/verify-cause-symptom", "analysis"),
-              ("/ml", "analysis")]
+              ("/ml", "analysis"), ("/changes", "analysis"), ("/git/history", "analysis"), ("/otel", "collect")]
 for _r in app.routes:
     if getattr(_r, "include_in_schema", False) and hasattr(_r, "tags") and not _r.tags:
         _r.tags = [next((t for pre, t in _TAG_RULES if _r.path.startswith(pre)), "platform")]

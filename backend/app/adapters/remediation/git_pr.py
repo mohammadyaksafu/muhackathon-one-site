@@ -199,6 +199,25 @@ def repo_log(n: int = 15) -> list[dict[str, str]]:
     return rows
 
 
+def saga_repo_history(name: str, n: int = 30) -> dict[str, Any]:
+    """Real `git log -p` of the repo a saga run built for this scenario (empty until it has run)."""
+    repo = SAGA_ROOT / re.sub(r"[^A-Za-z0-9._-]", "-", name)[:60]
+    if not (repo / ".git").exists():
+        return {"repo": None, "commits": [], "branches": []}
+    with _LOCK:
+        out = _git_in(repo, "log", "--all", f"-{n}", "--date-order", "--format=%x1e%H%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%D",
+                      "-p", "-U0", "--no-color", check=False).stdout
+        br = _git_in(repo, "branch", "--format=%(refname:short)", check=False).stdout.split()
+    commits = []
+    for chunk in out.split("\x1e")[1:]:
+        head, _, patch = chunk.partition("\n")
+        h, parents, an, at, subj, refs = (head.split("\x1f") + [""] * 6)[:6]
+        lines = [ln for ln in patch.splitlines() if (ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))) or ln.startswith("diff --git")]
+        commits.append({"sha": h[:12], "parents": [x[:12] for x in parents.split()], "author": an, "time": at,
+                        "subject": subj, "refs": refs, "merge": len(parents.split()) > 1, "diff": lines[:40]})
+    return {"repo": str(repo), "commits": commits, "branches": br}
+
+
 # ---------------- R11 saga on an advanced scenario's real change history ----------------
 SAGA_ROOT = REPO.parent / "saga-runs"
 
