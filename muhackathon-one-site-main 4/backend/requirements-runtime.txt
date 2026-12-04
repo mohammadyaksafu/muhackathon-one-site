@@ -1,0 +1,17 @@
+# Minimal runtime deps for the app image (dev/test deps are in requirements.txt)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pyyaml==6.0.2
+jinja2==3.1.4
+python-multipart==0.0.20   # form login for the Swagger "Authorize" button (/auth/token)
+
+# LLM Reasoning adapter (OpenAI)
+openai>=1.40,<4
+
+# Local ML (docs/best-solution-ml.md): M1 MiniLM ONNX embeddings + M2 numpy MLP
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+tokenizers>=0.19,<1
+
+# sync-window evaluation in the fixture's timezone (zoneinfo data on slim images)
+tzdata>=2024.1

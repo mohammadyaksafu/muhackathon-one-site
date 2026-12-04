@@ -1,0 +1,8 @@
+# VPS override: port 80/8080 are used by other apps on this host.
+# Console + API (under /api) are served only through the frontend on :8096.
+services:
+  lb:
+    ports: !reset []
+  frontend:
+    ports: !override
+      - "8096:80"

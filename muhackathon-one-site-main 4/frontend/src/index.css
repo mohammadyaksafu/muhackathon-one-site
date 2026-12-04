@@ -1,0 +1,66 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-ink-950 text-slate-200 font-sans antialiased;
+    background-image:
+      radial-gradient(70rem 70rem at 100% -20%, rgba(34,165,101,.16), transparent 55%),
+      radial-gradient(55rem 55rem at -15% 115%, rgba(197,232,108,.07), transparent 55%);
+    background-attachment: fixed;
+  }
+  * { scrollbar-width: thin; scrollbar-color: #1f3a2d transparent; }
+  *::-webkit-scrollbar { width: 9px; height: 9px; }
+  *::-webkit-scrollbar-thumb { background: #1f3a2d; border-radius: 9px; border: 2px solid transparent; background-clip: content-box; }
+  *::-webkit-scrollbar-thumb:hover { background: #2d5442; background-clip: content-box; }
+  ::selection { background: rgba(34,165,101,.4); }
+}
+
+@layer components {
+  .card {
+    @apply relative rounded-xl2 border border-line/80 bg-ink-800/60 p-5 shadow-card backdrop-blur-xl transition-colors duration-300;
+    background-image: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0));
+  }
+  .card-hover:hover { @apply border-accent-soft/40; box-shadow: 0 0 0 1px rgba(52,190,120,.18), 0 18px 50px -24px rgba(34,165,101,.5); }
+  .kpi-icon { @apply grid h-10 w-10 place-items-center rounded-xl ring-1; }
+  .side-item { @apply relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 transition-colors hover:bg-white/[.03] hover:text-slate-100; }
+  .grid-bg {
+    background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  .seg { @apply inline-flex rounded-lg border border-line bg-ink-900/70 p-0.5; }
+  .seg > button { @apply rounded-md px-2.5 py-1 text-xs font-medium text-slate-400 transition; }
+  .seg > button[data-on="true"] { @apply bg-accent/20 text-accent-soft; }
+  .prose-chat p { @apply mb-2 last:mb-0; }
+  .prose-chat ul { @apply mb-2 list-disc space-y-0.5 pl-4; }
+  .prose-chat code { @apply rounded bg-ink-950/80 px-1 font-mono text-[12px] text-accent-soft; }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-ink-700/80 px-3.5 py-2 text-sm font-medium text-slate-200 transition-all duration-200;
+  }
+  .btn:hover { @apply border-accent-soft/70 bg-ink-600/80 text-white; }
+  .btn:disabled { @apply cursor-not-allowed opacity-35; }
+  .btn-primary { @apply border-transparent bg-accent-grad text-white shadow-glow; }
+  .btn-primary:hover { @apply brightness-110; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide; }
+  .label { @apply text-[10px] font-semibold uppercase tracking-[.12em] text-slate-500; }
+  .kv { @apply grid grid-cols-[150px_1fr] gap-x-4 gap-y-1.5 text-sm; }
+  .kv > dt { @apply text-slate-500; }
+  .mono-code { @apply rounded-md bg-ink-950/80 px-1.5 py-0.5 font-mono text-[12.5px] text-accent-soft ring-1 ring-line/60; }
+  .input {
+    @apply w-full rounded-lg border border-line bg-ink-950/70 px-3.5 py-2.5 text-sm text-slate-100 outline-none transition
+           placeholder:text-slate-600 focus:border-accent-soft focus:ring-4 focus:ring-accent/15;
+  }
+  .nav-item { @apply relative rounded-lg px-3.5 py-1.5 text-sm font-medium text-slate-400 transition-colors hover:text-slate-100; }
+  .skeleton { @apply animate-pulse rounded-md bg-ink-700/60; }
+}
+
+/* shimmering top progress accent used on buttons/cards */
+.sheen-hover { position: relative; overflow: hidden; }
+.sheen-hover::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.08) 50%, transparent 70%);
+  transform: translateX(-100%);
+}
+.sheen-hover:hover::after { @apply animate-shimmer; }

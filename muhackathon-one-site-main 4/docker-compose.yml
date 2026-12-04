@@ -1,0 +1,108 @@
+# CHA-BAGAN OPS AI — full app: frontend + backend (R17: 2 API instances behind a load balancer).
+#
+#   docker compose up --build -d      # start everything
+#   open http://localhost:4000        # operator console (React)
+#        http://localhost:8080        # backend API, through the load balancer
+#   docker compose down               # stop (add -v to also wipe the demo data)
+#
+#   browser ──> frontend :4000 ──/api──> lb :8080 ──> api-1 | api-2 ──> shared SQLite volume
+#                                                                       ^
+#                                               worker (outbox) ────────┘
+#
+# R17 worker demo:  docker compose stop worker   (UI stays readable; Execute answers 202 and
+# the action waits in the outbox; the "worker stall / queue age" alert fires)
+#                   docker compose start worker  (the queue drains; the alert clears)
+#
+# Demonstrate R17 failover:  docker compose stop api-1   (UI keeps working; nginx
+# routes to api-2, and a replayed action is still applied once via the shared store).
+#
+# The two API instances are stateless and share one SQLite volume. SQLite is fine
+# for a demo; swap the store for Postgres (add a `db:` service) for production load.
+#
+# Voice: read-aloud uses the free Edge neural voices (edge-tts, no key, needs outbound
+# HTTPS); voice messages use Groq's free Whisper API when GROQ_API_KEY is set in
+# backend/.env, otherwise the browser's own speech recognition. No model is downloaded
+# and no extra memory is needed. See backend/.env.example.
+
+x-api: &api
+  build:
+    context: ./backend
+    args:
+      # 1 (default): include the hosted-speech client packages (about 60 MB).
+      # CHA_SPEECH_MODELS=0 leaves them out (the browser's own speech is used).
+      SPEECH: "${CHA_SPEECH_MODELS:-1}"
+  restart: unless-stopped
+  env_file:
+    - path: ./backend/.env
+      required: false
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - appdata:/app/data
+  expose:
+    - "8080"
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 10s
+
+services:
+  api-1:
+    <<: *api
+    container_name: cha-api-1
+    environment:
+      - INSTANCE=api-1
+      - CHA_WORKER=external
+      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+
+  api-2:
+    <<: *api
+    container_name: cha-api-2
+    environment:
+      - INSTANCE=api-2
+      - CHA_WORKER=external
+      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+
+  worker:
+    <<: *api
+    container_name: cha-worker
+    command: ["python", "-m", "app.worker"]
+    expose: []
+    environment:
+      - INSTANCE=worker
+      - CHA_WORKER=external
+      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sqlite3,json,sys,datetime as d; r=sqlite3.connect('/app/data/cha_bagan.db').execute(\"select v from kv where k='worker_heartbeat'\").fetchone(); a=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(json.loads(r[0])['at'])).total_seconds() if r else 99; sys.exit(0 if a<15 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  lb:
+    image: nginx:1.27-alpine
+    container_name: cha-lb
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend/deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: cha-frontend
+    restart: unless-stopped
+    ports:
+      - "4000:80"
+    depends_on:
+      - lb
+
+volumes:
+  appdata:

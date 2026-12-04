@@ -1,0 +1,27 @@
+# CHA-BAGAN OPS AI — runtime dependencies
+# Core + tools run on the standard library; these are for the API, UI and AI.
+
+# API / serving (R17)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+jinja2==3.1.4
+python-multipart==0.0.20   # form login for the Swagger "Authorize" button (/auth/token)
+
+# Config
+pyyaml==6.0.2
+
+# Reasoning port — LLM adapter (hosted). Optional: rules adapter needs nothing.
+anthropic==0.42.0
+openai>=1.40,<4
+
+# Tests
+pytest==8.3.4
+httpx==0.28.1
+import-linter==2.1          # architecture test: core must not import adapters
+
+# Local ML runtime + training (backend/ml/train_log_classifier.py)
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+tokenizers>=0.19,<1
+scikit-learn>=1.4        # training only; not needed at runtime
+tzdata>=2024.1
