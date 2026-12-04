@@ -44,3 +44,28 @@ class RemediationPort(Protocol):
 
     def compensate(self, *, incident: dict[str, Any], remediation: dict[str, Any]) -> dict[str, Any]:
         ...
+
+
+class SpeechPort(Protocol):
+    """Speech-to-text and text-to-speech for the chatbot's voice mode.
+
+    `transcribe` receives whatever the browser recorded (webm/opus, wav, mp4) and
+    returns the text; `synthesize` returns WAV bytes. An adapter declares the
+    languages it really serves: an English-only voice reading Bangla produces
+    noise, not speech, so the caller routes each request to an adapter that
+    supports the language and otherwise falls back to the browser.
+    """
+    name: str
+
+    def languages(self) -> frozenset[str]:
+        """ISO-639-1 codes the adapter can synthesize (``*`` = it decides itself)."""
+        ...
+
+    def transcribe(self, audio: bytes, filename: str, language: str | None) -> dict[str, Any]:
+        """-> {"text": str, "language": str | None}; `language` is a hint, None = detect."""
+        ...
+
+    def synthesize(self, text: str, language: str, voice: str | None = None,
+                   speed: float = 1.0) -> dict[str, Any]:
+        """-> {"audio": wav bytes, "content_type": "audio/wav"}"""
+        ...

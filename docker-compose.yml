@@ -19,9 +19,19 @@
 #
 # The two API instances are stateless and share one SQLite volume. SQLite is fine
 # for a demo; swap the store for Postgres (add a `db:` service) for production load.
+#
+# Voice: read-aloud uses the free Edge neural voices (edge-tts, no key, needs outbound
+# HTTPS); voice messages use Groq's free Whisper API when GROQ_API_KEY is set in
+# backend/.env, otherwise the browser's own speech recognition. No model is downloaded
+# and no extra memory is needed. See backend/.env.example.
 
 x-api: &api
-  build: ./backend
+  build:
+    context: ./backend
+    args:
+      # 1 (default): include the hosted-speech client packages (about 60 MB).
+      # CHA_SPEECH_MODELS=0 leaves them out (the browser's own speech is used).
+      SPEECH: "${CHA_SPEECH_MODELS:-1}"
   restart: unless-stopped
   env_file:
     - path: ./backend/.env

@@ -10,21 +10,43 @@ export function setToken(t: string | null) {
 }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // a recording goes up as form data; the browser sets its content type (with the boundary) itself
+  const form = typeof FormData !== "undefined" && body instanceof FormData;
+  const headers: Record<string, string> = form ? {} : { "Content-Type": "application/json" };
   const tok = getToken();
   if (tok) headers["Authorization"] = `Bearer ${tok}`;
   const res = await fetch(`${BASE}${path}`, {
-    method, headers, body: body ? JSON.stringify(body) : undefined,
+    method, headers, body: body ? (form ? body : JSON.stringify(body)) : undefined,
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
-  if (!res.ok) {
-    const msg = data?.detail || data?.message || res.statusText;
-    throw Object.assign(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)),
-      { status: res.status, body: data });
-  }
+  if (!res.ok) throw httpError(res, data);
   return data as T;
 }
+
+function httpError(res: Response, data: any): Error {
+  const msg = data?.detail || data?.message || res.statusText;
+  return Object.assign(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)),
+    { status: res.status, body: data });
+}
+
+// A spoken reply comes back as bytes (WAV), so it cannot go through the JSON helper.
+async function reqBytes(method: string, path: string, body: unknown): Promise<Blob> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const tok = getToken();
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  const res = await fetch(`${BASE}${path}`, { method, headers, body: JSON.stringify(body) });
+  if (!res.ok) throw httpError(res, await res.json().catch(() => ({})));
+  return res.blob();
+}
+
+/** What the chat can hear and read aloud: GET /chat/voice. `stt` / `tts` name the engine for a language, null when the browser's own speech should be used. */
+export type VoiceStatus = {
+  engines: { name: string; languages: string[] }[];
+  languages: Record<string, { label: string; tag: string; tts: string | null; stt: string | null }>;
+  max_seconds: number;
+  formats: string[];
+};
 
 export const api = {
   login: (username: string, password: string) =>
@@ -69,9 +91,19 @@ export const api = {
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
   catalog: () => req<{ id: string; title: string; part: "I" | "II" }[]>("GET", "/scenarios/catalog"),
-  chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown, analysis_scenario?: string) =>
-    req<{ answer: string; source: string; model?: string; note?: string; injection_flagged?: boolean }>(
-      "POST", "/chat", { message, incident_id, history, log_report, analysis_scenario }),
+  // `language` is a code from chatVoice() or "auto" (follow the question); `lang` is the language of the answer, for its voice
+  chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown, analysis_scenario?: string, language = "auto") =>
+    req<{ answer: string; lang?: string; source: string; model?: string; note?: string; injection_flagged?: boolean }>(
+      "POST", "/chat", { message, incident_id, history, log_report, analysis_scenario, language }),
+  // Voice: a recording as text for the chat box, and a reply as WAV audio
+  chatVoice: () => req<VoiceStatus>("GET", "/chat/voice"),
+  chatTranscribe: (audio: Blob, filename: string, language: string) => {
+    const form = new FormData();
+    form.append("file", audio, filename);
+    form.append("language", language);
+    return req<{ text: string; language: string | null; engine: string }>("POST", "/chat/transcribe", form);
+  },
+  chatSpeak: (text: string, language: string | null) => reqBytes("POST", "/chat/speak", { text, language }),
   incidentScores: (id: string) => req<any>("GET", `/incidents/${id}/scores`),
   analysisScores: (s: string) => req<any>("GET", `/analysis/scores/${s}`),
   // Log Analyzer

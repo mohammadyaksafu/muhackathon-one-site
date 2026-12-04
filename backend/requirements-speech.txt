@@ -1,0 +1,14 @@
+# Voice for "Ask CHA-BAGAN": voice messages in, answers read aloud. No model is
+# downloaded or run on the API's machine; both engines are hosted services.
+#
+#   * edge-tts  free Microsoft Edge neural voices for read-aloud (20 languages,
+#               Bangla included). No API key. Needs outbound HTTPS.
+#   * av        decodes the MP3 the service returns into WAV (wheels bundle ffmpeg).
+#   * num2words numbers as words, so a voice reads them (Bangla, Arabic, ...).
+#
+# Voice messages (speech to text) use Groq's free Whisper API when GROQ_API_KEY is
+# set (standard library only, nothing to install here); otherwise the browser's own
+# speech recognition. About 60 MB installed.
+edge-tts==7.4.2
+av==18.1.1                   # 19.x needs Python >=3.12; the image is 3.11
+num2words==0.5.14

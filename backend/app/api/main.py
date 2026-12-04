@@ -11,10 +11,10 @@ from typing import Any
 
 import time
 
-from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from app.adapters.fixtures import FIXTURES_DIR, load_scenario
 from app.agent import BoundedAgent
@@ -1020,12 +1020,12 @@ def chat(body: dict[str, Any] = Body(default={}, openapi_examples=D.CHAT), user:
             raise NotFound("advanced-scenario", str(adv))
         record = _scores.advanced_scores(adv, bias=svc.learner.attribution_bias)
         record["context"] = f"advanced analysis of scenario {adv} (R8-R14)"
-        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
         out["incident_id"] = None
         return out
     if not iid and isinstance(body.get("log_report"), dict):
         record = _logs.chat_record(body["log_report"])
-        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
         out["incident_id"] = None
         return out
     if iid:
@@ -1055,9 +1055,51 @@ def chat(body: dict[str, Any] = Body(default={}, openapi_examples=D.CHAT), user:
             pass
     else:
         record = _chat.fleet_record(svc.list())
-    out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+    out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
     out["incident_id"] = iid
     return out
+
+
+# ---- voice for the chat: a voice message in, the reply read aloud ----
+from app import speech as _speech
+
+
+@app.exception_handler(_speech.SpeechError)
+async def _speech_error(_req: Request, exc: _speech.SpeechError):
+    return _error(exc.code, exc.status, exc.message, exc.detail)
+
+
+@app.get("/chat/voice")
+def chat_voice(user: dict = Depends(require("read"))):
+    """Languages the chat can hear and read aloud, engine by engine.
+
+    `stt` and `tts` name the engine that serves a language; `null` means the
+    console falls back to the browser's own speech recognition or voices."""
+    return _speech.get_speech().status()
+
+
+@app.post("/chat/transcribe")
+def chat_transcribe(file: UploadFile = File(...), language: str = Form("auto"),
+                    user: dict = Depends(require("read"))):
+    """Turn a voice message into text for the chat box (webm, mp4, ogg or wav;
+    the audio is transcribed and dropped, never stored). `language` is a code
+    from GET /chat/voice or `auto`, when the engine detects it."""
+    audio = file.file.read(_speech.MAX_AUDIO_BYTES + 1)
+    out = _speech.get_speech().transcribe(audio, Path(file.filename or "").name[:120], language)
+    telemetry.inc("cha_speech_requests_total", kind="stt", engine=out["engine"])
+    return out
+
+
+@app.post("/chat/speak")
+def chat_speak(body: dict[str, Any] = Body(..., openapi_examples=D.SPEAK), user: dict = Depends(require("read"))):
+    """Read a reply aloud. Send `{text, language?, voice?, speed?}`; the answer is
+    WAV audio (`audio/wav`) with the language and engine in `X-Speech-*` headers."""
+    out = _speech.get_speech().synthesize(str(body.get("text", "")), body.get("language"),
+                                          body.get("voice"), body.get("speed", 1.0))
+    telemetry.inc("cha_speech_requests_total", kind="tts", engine=out["engine"])
+    return Response(content=out["audio"], media_type=out["content_type"],
+                    headers={"X-Speech-Language": out["language"], "X-Speech-Engine": out["engine"],
+                             "Cache-Control": "private, max-age=86400"})
 
 
 # ---- operator UI ----

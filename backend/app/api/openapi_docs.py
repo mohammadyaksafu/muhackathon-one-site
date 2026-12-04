@@ -55,7 +55,9 @@ TAGS = [
     {"name": "analysis", "description": "Part II (R8-R14): observe, correlate, attribute, saga remediation, cause+symptom verify."},
     {"name": "learning", "description": "Learning from human feedback and calibration (R17 learn)."},
     {"name": "logs", "description": "Log Analyzer: paste real log text, get the root cause and SLO verdict."},
-    {"name": "chat", "description": "Read-only incident explainer."},
+    {"name": "chat", "description": "Read-only incident explainer, with voice: a voice message in "
+     "(POST /chat/transcribe), the reply read aloud (POST /chat/speak), the languages and their engines "
+     "in GET /chat/voice. Answers follow the language of the question or the one sent as `language`."},
     {"name": "platform", "description": "Self-observability, worker/outbox, swap-live adapters, audit, reset."},
 ]
 
@@ -302,6 +304,15 @@ CHAT = {
     "advanced": _ex("Ask about advanced scenario I",
                     {"message": "Which change caused this and what evidence rules out the others?",
                      "analysis_scenario": "I"}),
+    "bengali": _ex("Ask in Bangla - the answer comes back in Bangla",
+                   {"message": "এই ঘটনাটি কেন পেজ করেছে এবং আসল কারণ কী?", "incident_id": "INC-A", "language": "bn"}),
+}
+
+SPEAK = {
+    "english": _ex("Read an English reply aloud (the answer is WAV audio)",
+                   {"text": "Burn rate 142x, the value changed from 800 to 50 in commit c4f1e2a."}),
+    "bengali": _ex("Read a Bangla reply aloud (the answer is WAV audio)",
+                   {"text": "বার্ন রেট ১৪২ গুণ, commit c4f1e2a-এ মান বদলেছে ৮০০ থেকে ৫০।", "language": "bn"}),
 }
 
 

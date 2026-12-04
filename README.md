@@ -113,6 +113,8 @@ cp backend/.env.example backend/.env       # never commit .env (it is git-ignore
 | `OPENAI_MODEL` | `gpt-5.4-mini-2026-03-17` | any chat-completions model your key can use |
 | `ANTHROPIC_API_KEY`, `CHA_LLM_MODEL` | — | when `LLM_PROVIDER=anthropic` |
 | `CHA_SECRET` | dev value | token-signing secret — set it for anything beyond a demo |
+| `CHA_SPEECH_ENGINE` | `auto` | voice for the chat (see 10.2): `auto`, `edge`, `groq`, `zai`, a list such as `edge,groq`, or `none` for the browser's own speech only |
+| `GROQ_API_KEY` | _(empty)_ | optional free key for hosted Whisper voice messages (Groq); no key = the browser's speech recognition |
 
 SLO objective, exclusions and page thresholds live in `backend/config/slo.yaml`; agent autonomy, tool allowlist and budgets in `backend/config/agent.yaml` (R1/R16: configuration, not code).
 
@@ -141,9 +143,13 @@ After editing `backend/.env`, restart the API so it re-reads the key: `docker co
 
 ```bash
 cd backend && python -m pip install -r requirements.txt
+# optional: hosted speech for the chat's voice (edge-tts read-aloud, no key; ~60 MB)
+python -m pip install -r requirements-speech.txt
 python -m uvicorn app.api.main:app --port 8080
 cd frontend && npm install && npm run dev        # http://localhost:5173 (proxies /api -> :8080)
 ```
+
+No speech model is downloaded. Read-aloud uses the free Edge neural voices (no key, needs outbound HTTPS). For voice messages, set `GROQ_API_KEY` (a free key from console.groq.com/keys) in `backend/.env`; without it the browser's own speech recognition is used.
 
 ### 7.4 Deploy to a server (VPS)
 
@@ -175,7 +181,8 @@ Swagger UI is served at **`/api/docs`** through the console (`http://localhost:4
 | `GET /observe` · `/correlate` · `/attribute-advanced` · `/verify-cause-symptom/{scenario}` | I–Q with titles; `variant:gitops-sync-window` for the saga |
 | `POST /collect/fault/{scenario}/{fault}` | the four Collector faults |
 | `POST /logs/analyze` | excerpts of the four sample logs: DB pool exhausted, Envoy UO overflow, OOMKilled crash loop, healthy baseline |
-| `POST /chat` | about `INC-A`, the whole fleet, and advanced scenario I |
+| `POST /chat` | about `INC-A`, the whole fleet, advanced scenario I, and the same question in Bangla (answered in Bangla) |
+| `GET /chat/voice` · `POST /chat/transcribe` · `POST /chat/speak` | the languages and their speech engines; a voice message as text; a reply as WAV audio (English and Bangla examples) |
 
 Suggested 60-second walk-through: Authorize as admin → `POST /reset` → `POST /ingest/A` → `GET /incidents/INC-A` → approve → execute → `POST /incidents/INC-A/verification` → close. Every one of these examples is exercised by an automated pass over the API (all return the documented status). Behind a reverse proxy the docs follow `X-Forwarded-Prefix`, so the schema's server URL and the Authorize token URL stay correct.
 
@@ -208,7 +215,7 @@ Override them with `backend/config/users.yaml` (`users: {name: {password, role, 
 | **Bounded Agent** | **Live agent run**: pick a scenario, who chooses the tools (LLM / rules / auto) and a pace; steps stream in one by one with the model's own reason, the result, guard labels (refusals in red) and budget bars (steps, tool calls, real provider tokens). **Stop** flips the kill switch mid-run. When the run ends its proposal is attached to the incident and can be approved and executed from the same screen. Six one-click demos (A happy path, G controller conflict, Q prompt injection, R faulty model, kill mid-run, L3 with the hourly budget), autonomy/budgets/kill switch, quick runs and replayable stored trajectories. Every incident also has **Run agent on this incident** |
 | **Analysis** | R8–R14 on scenarios I–Q: burn-rate ladder, correlation, mechanism-ranked attribution (verdict, discriminator, ruled-out, missing evidence), Git-saga remediation, cause+symptom verification, self-observability, calibration |
 | **Collect** | Collector health and OTLP replay with tail-sampling + dedupe |
-| **Ask CHA-BAGAN** (chat button, bottom-right) | a read-only chatbot that explains any incident, the whole fleet, or an uploaded log: why it happened, what was ruled out, why an action was held, what happens next |
+| **Ask CHA-BAGAN** (chat button, bottom-right) | a read-only chatbot that explains any incident, the whole fleet, or an uploaded log: why it happened, what was ruled out, why an action was held, what happens next. It has **voice**: the microphone button records a question and sends it as text, every answer has a **Read aloud** button, and a **language** menu picks the language of the question, the answer and the voice — Bangla (বাংলা), Hindi, Arabic and 17 more, or Auto to follow the question (see 10.2) |
 
 **Language:** the console is available in **English and বাংলা (Bangla)** — the EN / বাংলা switch is in the header and on the login page and is remembered per browser (`frontend/src/i18n.tsx`). Navigation, page and card titles, statuses, buttons and the agent page are translated; evidence, reasons and model output stay as the platform wrote them.
 
@@ -228,6 +235,24 @@ Open **Log Analyzer**, drop in `test-logs/inventory-no-healthy-upstream.log` (3,
 
 The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, healthy baseline) are checked by `python -I backend/scripts/verify_logs.py`. The AI wording varies between runs; the numbers and the verdict are computed in code.
 
+### 10.2 Voice and languages (chat)
+
+| Step | What happens |
+|---|---|
+| **Record** | The microphone button in the chat box records up to 30 s (webm/Opus in Chrome and Firefox, AAC in Safari) and stops by itself at the limit; the square button sends sooner. |
+| **Transcribe** | The recording goes to `POST /chat/transcribe`, where Groq's hosted Whisper (when `GROQ_API_KEY` is set) detects the language itself and returns text. The text is sent as an ordinary question. When the API has no engine for the language, or its engine fails, the console uses the browser's own speech recognition (Chrome, Edge, Safari). |
+| **Answer** | `POST /chat` receives the chosen `language` (`auto` by default). With an LLM the answer is written in that language, or in the language of the question on `auto`; service names, commits and numbers stay exactly as the record prints them. Without an LLM the rules explainer answers in English or Bangla. Every answer returns `lang`, the language it is written in. |
+| **Read aloud** | **Read aloud** under an answer calls `POST /chat/speak` one paragraph at a time, so playback starts before a long answer is fully synthesised; the button becomes **Stop**. Numbers are spelled out as words and service names and commits are read by an English voice, because each neural voice reads one script. When the API has no voice for the language, or it fails, the browser's own voices read the answer. |
+
+The audio is transcribed and dropped; it is never stored. `GET /chat/voice` returns the live list of languages and engines. With the default `CHA_SPEECH_ENGINE=auto`:
+
+| Language | Voice message (speech to text) | Read aloud (text to speech) |
+|---|---|---|
+| All 20 menu languages, Bangla included | Groq Whisper when `GROQ_API_KEY` is set, otherwise the browser's recognition | Edge neural voices (no key); the browser's voices if the service is unreachable |
+| English, Chinese | Groq Whisper, then z-ai if configured | Edge first, then z-ai if configured |
+
+Edge text-to-speech is a free, unofficial Microsoft endpoint: it needs outbound HTTPS to speech.platform.bing.com and can change or rate-limit without notice, in which case the browser's voices read the answer. Numbers are read as words of the reply's language in Bangla, English, Arabic, Thai, Korean, Russian, Spanish, French, German, Portuguese, Telugu and Kannada; in other languages they are read in English. `backend/scripts/verify_speech.py` checks the routing, the fallbacks and the endpoints with stand-in engines.
+
 ## 11. AI approach
 
 1. **Deterministic core decides; the model explains.** Indicator, attribution, severity, the safety chain and every state transition are computed in `backend/app/core` (no model involved). This is what makes results reproducible and testable.
@@ -238,7 +263,7 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
    - *POLICY / BUDGET*: the bounded agent (`backend/app/agent.py`) can only call allowlisted typed tools; the safety chain decides execution; identical-plan loops and tool budgets stop the agent and escalate. The kill switch drops it to L0.
    - *Who chooses the next tool*: a planner port. `RulesPlanner` (deterministic, default for tests and the fallback) or `LLMPlanner` (`backend/app/adapters/planner/llm.py`): OpenAI or Anthropic native tool calling, one allowlisted tool per turn with a one-line reason. The model only chooses and explains; every number comes from the core. Refusals (tool not allowlisted, a conclusion before evidence, an action other than the ladder's, a write without L3 + dry run) are recorded as red steps and fed back so the model must choose again; the same call more than twice is a loop and stops the run; a model error or timeout switches the run to rules mid-run, labelled. LLM runs are replayed from their recorded choices without calling the model.
    - *Live runs*: `POST /agent/runs` starts a run in the background and returns its id; `GET /agent/runs/{id}/stream` streams it as Server-Sent Events (`step`, `state`, `done`). Every step is written to the shared store first, so whichever API instance the load balancer picks can stream it. `GET /incidents/{id}/agent` returns the agent's latest proposal for an incident. `POST /agent/run/{scenario}?planner=llm|rules|auto` is the synchronous form.
-4. **Ask CHA-BAGAN chatbot** (`backend/app/chat.py`, `POST /chat`) answers only from a compact record of the incident (indicator, attribution + evidence, blast radius, plan + safety chain, audit trail). It has **no tools** — it cannot approve, execute or close; asks to act are answered with which role/button does it. Questions are treated as untrusted data and instruction-like text is flagged. If the LLM is unavailable a deterministic rules explainer answers from the same record.
+4. **Ask CHA-BAGAN chatbot** (`backend/app/chat.py`, `POST /chat`) answers only from a compact record of the incident (indicator, attribution + evidence, blast radius, plan + safety chain, audit trail). It has **no tools** — it cannot approve, execute or close; asks to act are answered with which role/button does it. Questions are treated as untrusted data and instruction-like text is flagged. If the LLM is unavailable a deterministic rules explainer answers from the same record. The answer follows the operator's language: with an LLM the system prompt names the language (the one chosen in the console, or the question's own) and asks for identifiers to be kept as they are; the rules explainer has English and Bangla wording; and every answer says which language it is written in, which picks the voice that reads it aloud (10.2).
 5. **Log Analyzer** (`backend/app/logs.py`, `POST /logs/analyze`): parse → measure → detect → explain. Parsing, the error rate, the goal verdict and mechanism detection are deterministic; the model only writes the interpretation from the computed summary plus a bounded sample of lines (wrapped as `<untrusted>`). The goal line is always the computed one, the model cannot raise confidence above the detector's, and cited line numbers not in the sample are dropped. If the model fails, the rules interpretation is shown.
 6. **Reinforcement learning from human triggers** (`backend/app/learning.py`, settings in `backend/config/agent.yaml` → `learning:`). A tabular contextual bandit (one-step RL). The context is `<object kind>.<field>|<severity>` (e.g. `DestinationRule.maxConnections|SEV-1`), the arm is the proposed ladder action, and every human decision is a reward: approve +0.5, reject −1, verified recovery +1, failed recovery −1, close +0.3, 👍 +1, 👎 −1. Update: `Q ← Q + α(r − Q)`, α = 0.3, stored in SQLite (`rl_q`, `rl_events`) so both API instances share it.
    - **Effect:** when humans keep scoring an action badly in a context (Q ≤ −0.3 over ≥ 2 decisions), a later incident in that context is **demoted from auto-run to approval**, with a failed `learned_human_preference` guard in the safety trail. Alternatives are ranked by learned value for the operator.
@@ -261,9 +286,9 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 
 ## 12. External dependencies
 
-- **Runtime**: Python 3.11, FastAPI, Uvicorn, PyYAML, Jinja2, `openai` (and optionally `anthropic`) — see `backend/requirements*.txt`; React 18, framer-motion, lucide-react, Tailwind CSS, Vite — see `frontend/package.json`.
+- **Runtime**: Python 3.11, FastAPI, Uvicorn, PyYAML, Jinja2, `openai` (and optionally `anthropic`) — see `backend/requirements*.txt`; React 18, framer-motion, lucide-react, Tailwind CSS, Vite — see `frontend/package.json`. Voice (optional): `edge-tts` (free Edge neural voices), `av`, `num2words`; Groq Whisper over HTTPS for voice messages — see `backend/requirements-speech.txt`.
 - **Infrastructure (Docker)**: nginx (load balancer and static frontend), OpenTelemetry Collector, Prometheus, Loki, Tempo, Grafana (`backend/stack/`).
-- **Hosted service (optional)**: an OpenAI (or Anthropic) API key for the LLM narrative and chatbot. Without it everything still works on the rules adapter.
+- **Hosted service (optional)**: an OpenAI (or Anthropic) API key for the LLM narrative and chatbot. Without it everything still works on the rules adapter. Voice needs no key for read-aloud (Edge voices); a free Groq key is optional for voice messages; z-ai (English and Chinese only) is optional too.
 
 ## 13. Attribution
 
@@ -276,7 +301,8 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 - **Remediation is simulated.** Actions (roll_back, revert PR, etc.) are recorded with idempotency keys and verified against the fixtures; nothing is applied to a real cluster or Git remote.
 - **Fixtures bound some Part II checks.** Scenario N's fixture has a single route, so *"blast radius limited to those routes"* is not checked beyond the latency-vs-availability split; scenario O's fixture has no per-service alert stream, so *"one incident"* is checked as *one upstream cause*. Organiser-held calibration ground truth is not in the repo.
 - **Approval timeout** (10 min by default, `PUT /agent/approval-timeout`) is real: an incident left waiting for approval on the live server escalates when the time runs out. Re-ingest it (`POST /ingest/{scenario}`) or press *Resume* to bring it back.
-- **Agent token budget** counts the tokens of tool arguments and results (about 4 characters each); the agent's own steps do not call the LLM, so this is an estimate rather than a provider bill.
+- **Agent token budget** adds the provider's reported tokens for every LLM planner call to an estimate of tool arguments and results (about 4 characters per token); the rules planner makes no model call, so its count is the estimate alone.
+- **Voice.** Read-aloud and Groq transcription depend on third-party free services reached over the internet (Edge TTS is unofficial and may change or throttle; Groq's free tier has rate limits). Neither was exercised against the live services in the build environment: the engines were checked with stand-in servers and a real MP3-to-WAV decode, so listen to Bangla output and try a Bangla voice message before relying on it.
 - **Storage**: shared SQLite is fine for the demo and for two API instances; swap to Postgres for real load.
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
 - **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
