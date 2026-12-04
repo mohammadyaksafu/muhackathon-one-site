@@ -42,4 +42,12 @@ export const api = {
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
+  // R15/R16 agent
+  agentScenarios: () => req<string[]>("GET", "/agent/scenarios"),
+  agentConfig: () => req<any>("GET", "/agent/config"),
+  agentRun: (s: string) => req<any>("POST", `/agent/run/${s}`),
+  agentKill: (on: boolean) => req<{ kill_switch: boolean }>("POST", "/agent/kill", { on }),
+  // R7 collect
+  collectStatus: () => req<any>("GET", "/collect/status"),
+  collectReplay: (s: string) => req<any>("POST", `/collect/replay/${s}`),
 };

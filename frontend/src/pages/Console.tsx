@@ -3,9 +3,14 @@ import { api } from "../api";
 import { can, useAuth } from "../auth";
 import type { Incident } from "../types";
 import { Card, SevChip, Stat, StatusTag, pct } from "../ui";
+import Agent from "./Agent";
+import Collect from "./Collect";
+
+type View = "incidents" | "agent" | "collect";
 
 export default function Console() {
   const { user, logout } = useAuth();
+  const [view, setView] = useState<View>("incidents");
   const [scenarios, setScenarios] = useState<string[]>([]);
   const [list, setList] = useState<Incident[]>([]);
   const [sel, setSel] = useState<string | null>(null);
@@ -42,6 +47,14 @@ export default function Console() {
           <div className="text-sm font-bold leading-none text-slate-100">CHA-BAGAN OPS AI</div>
           <div className="text-[11px] text-slate-500">Observe → Attribute → Decide → Remediate → Verify</div>
         </div>
+        <nav className="ml-4 flex gap-1">
+          {(["incidents", "agent", "collect"] as View[]).map((v) => (
+            <button key={v} onClick={() => setView(v)}
+              className={`rounded-lg px-3 py-1 text-sm capitalize transition ${view === v ? "bg-accent/15 text-accent-soft" : "text-slate-400 hover:text-slate-200"}`}>
+              {v === "agent" ? "🤖 Agent" : v === "collect" ? "🛰 Collect" : "📋 Incidents"}
+            </button>
+          ))}
+        </nav>
         <div className="ml-auto flex items-center gap-4 text-sm">
           <span className="hidden gap-3 sm:flex">
             <span className="text-slate-500">SEV-1 <b className="text-sev1">{stats.sev1}</b></span>
@@ -55,7 +68,10 @@ export default function Console() {
 
       {err && <div className="bg-sev1/10 px-5 py-1.5 text-xs text-sev1">{err}</div>}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[300px_1fr]">
+      {view === "agent" && <div className="min-h-0 flex-1 overflow-auto"><Agent /></div>}
+      {view === "collect" && <div className="min-h-0 flex-1 overflow-auto"><Collect /></div>}
+
+      <div className={`${view === "incidents" ? "grid" : "hidden"} min-h-0 flex-1 grid-cols-[300px_1fr]`}>
         {/* sidebar */}
         <aside className="flex min-h-0 flex-col border-r border-line bg-ink-900/40">
           <div className="border-b border-line p-4">

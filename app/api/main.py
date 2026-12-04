@@ -14,8 +14,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.adapters.fixtures import FIXTURES_DIR, load_scenario
+from app.agent import BoundedAgent
 from app.auth import authenticate, can, issue_token, verify_token
-from app.config import load_slo
+from app.collect import CollectStage
+from app.config import exclusion_cfg, load_agent, load_slo, page_threshold, service_objective
 from app.service import Conflict, IncidentService, NotFound
 from app.core.lifecycle import InvalidTransition
 
@@ -181,6 +183,72 @@ def closure(iid: str, body: dict[str, Any] = Body(default={}), user: dict = Depe
 @app.get("/history/{entity_id}")
 def history(entity_id: str, user: dict = Depends(require("read"))):
     return svc.history(entity_id)
+
+
+# ---- R15/R16: bounded agent ----
+def _agent_cfg() -> dict:
+    cfg = dict(load_agent())
+    slo = load_slo()
+    cfg["_slo"] = {
+        "objective": service_objective(slo),
+        "exclusions": exclusion_cfg(slo),
+        "page_threshold": page_threshold(slo),
+        "human_change_hold_minutes": slo.get("safety", {}).get("human_change_hold_minutes", 30),
+    }
+    return cfg
+
+
+@app.get("/agent/config")
+def agent_config(user: dict = Depends(require("read"))):
+    cfg = load_agent()
+    return {
+        "autonomy": cfg.get("autonomy", {}),
+        "budgets": cfg.get("budgets", {}),
+        "tools": cfg.get("tools", {}),
+        "kill_switch": bool((svc.store.get_kv("agent_kill") or {}).get("on")),
+    }
+
+
+@app.post("/agent/kill")
+def agent_kill(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("execute"))):
+    on = bool(body.get("on", True))
+    svc.store.set_kv("agent_kill", {"on": on, "by": user.get("sub")})
+    return {"kill_switch": on}
+
+
+AGENT_SCENARIOS = SCENARIOS + ["Q", "R"]  # Q: prompt injection, R: faulty model (R16 demos)
+
+
+@app.get("/agent/scenarios")
+def agent_scenarios(user: dict = Depends(require("read"))):
+    return AGENT_SCENARIOS
+
+
+@app.post("/agent/run/{scenario}")
+def agent_run(scenario: str, user: dict = Depends(require("read"))):
+    if scenario not in AGENT_SCENARIOS:
+        raise NotFound("scenario", scenario)
+    kill = bool((svc.store.get_kv("agent_kill") or {}).get("on"))
+    agent = BoundedAgent(_agent_cfg(), kill_switch=kill)
+    traj = agent.run(scenario)
+    return traj.to_dict()
+
+
+# ---- R7: Collect (through the real OTel Collector) ----
+_collect = CollectStage(svc.store)
+
+
+@app.get("/collect/status")
+def collect_status(user: dict = Depends(require("read"))):
+    return _collect.status()
+
+
+@app.post("/collect/replay/{scenario}")
+def collect_replay(scenario: str, user: dict = Depends(require("seed"))):
+    try:
+        return _collect.replay(scenario)
+    except FileNotFoundError as e:
+        raise NotFound("advanced-scenario", scenario)
 
 
 @app.post("/reset")

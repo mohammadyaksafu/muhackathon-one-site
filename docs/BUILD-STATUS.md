@@ -26,7 +26,7 @@ Full requirement definitions: [`02-REQUIREMENTS-MATRIX.md`](02-REQUIREMENTS-MATR
 | **R4** Recovery ladder + safety chain | ✅ | `app/core/remediation.py`; F holds (recent human + emergency), G escalates (self-heal) |
 | **R5** Execute idempotently + audit | 🟡 | execute + idempotent replay + audit trail done (simulated cluster); outbox/worker next |
 | **R6** Prove chain + close-when-closed | 🟡 | lifecycle + verify + close-refusal done; full fault-proof + escalation-on-failed-remediation next |
-| **R7** OTel Collect | ⬜ | `stack/` + `tools/replay_otlp.py` ready to wire |
+| **R7** OTel Collect | ✅ | real OTel Collector stack running (`stack/`); `app/collect.py` forwards 3 signals through it, tail-samples error traces, dedupes (no double-count), degraded-mode on outage; `/collect/*` + UI |
 | **R8** 72h Observe | ⬜ | advanced fixtures ready |
 | **R9** Query Correlate | ⬜ | needs live stack adapters |
 | **R10** Mechanism Attribute | ⬜ | advanced fixtures ready |
@@ -34,8 +34,8 @@ Full requirement definitions: [`02-REQUIREMENTS-MATRIX.md`](02-REQUIREMENTS-MATR
 | **R12** cause+symptom Verify | ⬜ | scenario M ready |
 | **R13** Self-observability + alerts | ⬜ | — |
 | **R14** Calibration Learn | ⬜ | — |
-| **R15** Bounded agent | ⬜ | `config/agent.yaml` ready |
-| **R16** Guardrails as code | ⬜ | scenarios Q/R ready |
+| **R15** Bounded agent | ✅ | `app/agent.py` — observe→plan→act via typed tools, autonomy L0–L3, kill switch, trajectory; `/agent/*` + UI |
+| **R16** Guardrails as code | ✅ | INPUT (Q: injection flagged), TOOL (allowlist+dry-run+idem), OUTPUT (schema+evidence-id), POLICY (no autonomy raise), BUDGET (R: loop detection stops + escalates) |
 | **R17** Load-balanced Serve | ⬜ | `stack/lb/nginx.conf` ready |
 | API (FastAPI + endpoints) | ⬜ | contract in `docs/reference/API.md` |
 | Operator UI | ⬜ | minimal web UI next |

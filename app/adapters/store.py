@@ -57,6 +57,15 @@ class Store:
                 outcome TEXT,
                 created_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS collected (
+                obs_id TEXT PRIMARY KEY,      -- dedupe: an observation is ingested once (R7)
+                signal TEXT,
+                created_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS kv (
+                k TEXT PRIMARY KEY,
+                v TEXT
+            );
             """
         )
         self._conn().commit()
@@ -121,9 +130,34 @@ class Store:
         )
         c.commit()
 
+    # ---- collect / dedupe (R7) ----
+    def mark_collected(self, ids: list[tuple[str, str]]) -> tuple[int, int]:
+        """Insert (obs_id, signal) pairs; return (new, duplicates_skipped)."""
+        c = self._conn()
+        new = 0
+        for obs_id, signal in ids:
+            cur = c.execute("INSERT OR IGNORE INTO collected (obs_id,signal,created_at) VALUES (?,?,?)",
+                            (obs_id, signal, _now()))
+            if cur.rowcount:
+                new += 1
+        c.commit()
+        return new, len(ids) - new
+
+    def collected_counts(self) -> dict[str, int]:
+        rows = self._conn().execute("SELECT signal, COUNT(*) c FROM collected GROUP BY signal").fetchall()
+        return {r["signal"]: r["c"] for r in rows}
+
+    def set_kv(self, k: str, v: dict) -> None:
+        self._conn().execute("REPLACE INTO kv (k,v) VALUES (?,?)", (k, json.dumps(v))); self._conn().commit()
+
+    def get_kv(self, k: str) -> Optional[dict]:
+        row = self._conn().execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+        return json.loads(row["v"]) if row else None
+
     def reset(self) -> None:
         c = self._conn()
-        c.executescript("DELETE FROM incidents; DELETE FROM history; DELETE FROM idempotency;")
+        c.executescript("DELETE FROM incidents; DELETE FROM history; DELETE FROM idempotency; "
+                        "DELETE FROM collected; DELETE FROM kv;")
         c.commit()
 
 
