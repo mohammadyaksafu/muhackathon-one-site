@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Card } from "../ui";
+import { Activity, Compass, FlaskConical, GitPullRequestArrow, HeartPulse, Link2, ShieldCheck, Target } from "lucide-react";
+import { useApp } from "../store";
+import { Card, PageHeader } from "../ui";
 
 export default function Analysis() {
+  const { titleOf } = useApp();
   const [scen, setScen] = useState<string[]>([]);
   const [sel, setSel] = useState("I");
   const [obs, setObs] = useState<any>(null);
@@ -28,22 +31,23 @@ export default function Analysis() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 p-5">
-      <div className="flex items-center gap-3">
-        <h1 className="text-xl font-bold text-slate-100">🔬 Analysis</h1>
-        <span className="text-sm text-slate-500">R8 Observe · R9 Correlate · R10 Attribute · R11 Remediate · R12 Verify · R13 Meta · R14 Learn</span>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-5 p-6">
+      <PageHeader icon={<FlaskConical size={20} />} title="Advanced analysis" subtitle="R8 Observe · R9 Correlate · R10 Attribute · R11 Remediate · R12 Verify · R13 Meta · R14 Learn" />
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
         {scen.map((s) => (
-          <button key={s} className={`btn px-3 py-1 ${s === sel ? "btn-primary" : ""}`} onClick={() => setSel(s)}>{s}</button>
+          <button key={s} onClick={() => setSel(s)}
+            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition ${s === sel ? "border-accent/60 bg-accent/15 shadow-glow" : "border-line bg-ink-800/70 hover:border-accent-soft/60"}`}>
+            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-xs font-bold ${s === sel ? "bg-accent-grad text-white" : "bg-accent/15 text-accent-soft"}`}>{s}</span>
+            <span className={`truncate text-[12.5px] ${s === sel ? "text-white" : "text-slate-300"}`}>{titleOf(s)}</span>
+          </button>
         ))}
       </div>
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* R8 */}
-        {obs && <Card title={`R8 · Observe — ${obs.title}`} icon="📈">
+        {obs && <Card title={`R8 · Observe — ${obs.title}`} icon={<Activity size={16} />}>
           <div className="text-sm">
             <div className="label mb-1">burn-rate ladder (72h, 1-min counters)</div>
             <table className="w-full"><tbody>
@@ -65,29 +69,34 @@ export default function Analysis() {
         </Card>}
 
         {/* R9 */}
-        {cor && <Card title="R9 · Correlate" icon="🔗">
+        {cor && <Card title="R9 · Correlate" icon={<Link2 size={16} />}>
           <div className="text-sm text-slate-300">spans {cor.spans} · joined traces {cor.joined_trace_ids} · <span className="text-sev2">join gaps {cor.join_gap_count}</span> · orphan CLIENT spans {cor.orphan_client_spans.length}</div>
           <div className="label mt-2">bounded queries ({cor.queries.length}/{cor.query_budget})</div>
           {cor.queries.map((q: any, i: number) => <div key={i} className="text-xs text-slate-500"><span className="text-accent-soft">{q.lang}</span> <code className="mono-code">{q.query.slice(0,70)}</code></div>)}
         </Card>}
 
         {/* R10 */}
-        {att && <Card title="R10 · Attribute (mechanism, not recency)" icon="🧭">
-          <div className="text-sm">dominant flag <b className="text-slate-100">{att.dominant_flag}</b> → field <code className="mono-code">{att.mechanism_field}</code></div>
-          <div className="label mt-1">response_flags × reporter</div>
-          <div className="text-xs text-slate-400">{Object.entries(att.flag_reporter_matrix).map(([k,v]:any)=>`${k}=${v}`).join("  ")}</div>
-          <div className="label mt-2">top candidate (from {att.sources_seen.join(", ")})</div>
-          {att.candidates_ranked_by_mechanism[0] && (
-            <div className="text-xs text-slate-300">
-              <span className="text-accent-soft">{att.candidates_ranked_by_mechanism[0].source}</span> {att.candidates_ranked_by_mechanism[0].ref} · rel {att.candidates_ranked_by_mechanism[0].relevance}
-              <div className="text-slate-500">{(att.candidates_ranked_by_mechanism[0].why||[]).join("; ")}</div>
-              <div className="text-slate-500">identity: author={String(att.candidates_ranked_by_mechanism[0].identity.author)} bot={String(att.candidates_ranked_by_mechanism[0].identity.bot)} svc-acct={String(att.candidates_ranked_by_mechanism[0].identity.service_account)}</div>
-            </div>
-          )}
+        {att && <Card title="R10 · Attribute (mechanism, not recency)" icon={<Compass size={16} />}
+          right={<span className={`chip ${att.verdict === "attributed" ? "border-good/40 bg-good/10 text-good" : att.verdict === "upstream_dependency" ? "border-sev3/40 bg-sev3/10 text-sev3" : "border-sev2/40 bg-sev2/10 text-sev2"}`}>{String(att.verdict).replace(/_/g, " ")}</span>}>
+          <div className="text-sm text-slate-300">{att.mechanism_text}</div>
+          {att.discriminator && <div className="mt-2 rounded-lg bg-ink-900/60 px-3 py-2 text-xs text-slate-400"><span className="label mr-1">discriminator</span>{att.discriminator}</div>}
+          {att.dependency && <div className="mt-2 rounded-lg border border-sev3/30 bg-sev3/5 px-3 py-2 text-xs text-sev3">upstream dependency: <b>{att.dependency.service} → {att.dependency.system}</b> — {att.dependency.evidence}</div>}
+          <div className="label mt-3 mb-1">candidates ranked by mechanism (searched: {att.sources_seen.join(", ")})</div>
+          <div className="space-y-1">
+            {att.candidates_ranked_by_mechanism.slice(0, 4).map((c: any, i: number) => (
+              <div key={i} className={`rounded-lg px-2.5 py-1.5 text-xs ${c.relevance >= 3 ? "bg-good/10" : c.relevance < 0 ? "bg-ink-900/40 opacity-70" : "bg-ink-900/60"}`}>
+                <div className="flex items-center gap-2"><span className="text-accent-soft">{c.source}</span><code className="mono-code">{c.ref}</code>
+                  <span className="ml-auto font-mono text-slate-500">rel {c.relevance}{c.minutes_before != null ? ` · ${c.minutes_before} min before` : ""}</span></div>
+                {c.why.length > 0 && <div className="mt-0.5 text-slate-500">{c.why.join("; ")}</div>}
+              </div>
+            ))}
+          </div>
+          {att.ruled_out?.length > 0 && <><div className="label mt-2">ruled out</div>{att.ruled_out.map((r: string, i: number) => <div key={i} className="text-xs text-slate-500">✗ {r}</div>)}</>}
+          {att.missing_evidence?.length > 0 && <><div className="label mt-2">missing evidence</div>{att.missing_evidence.map((r: string, i: number) => <div key={i} className="text-xs text-sev2">• {r}</div>)}</>}
         </Card>}
 
         {/* R11 */}
-        {saga && <Card title="R11 · Remediate (Git Saga)" icon="🪢">
+        {saga && <Card title="R11 · Remediate (Git Saga)" icon={<GitPullRequestArrow size={16} />}>
           <ol className="space-y-0.5 text-xs">
             {saga.saga_steps.map((s: any, i: number) => <li key={i}><span className="text-accent-soft">{i+1}. {s.step}</span> <span className="text-slate-500">↩ {s.compensation}</span></li>)}
           </ol>
@@ -96,7 +105,7 @@ export default function Analysis() {
         </Card>}
 
         {/* R12 */}
-        {ver && <Card title="R12 · Verify (cause + symptom)" icon="✅">
+        {ver && <Card title="R12 · Verify (cause + symptom)" icon={<ShieldCheck size={16} />}>
           <div className="text-sm">cause removed: <b className={ver.cause_removed?"text-good":"text-sev1"}>{String(ver.cause_removed)}</b> · symptom resolved: <b className={ver.symptom_resolved?"text-good":"text-sev1"}>{String(ver.symptom_resolved)}</b></div>
           <div className="text-sm">verified: <b className={ver.verified?"text-good":"text-sev1"}>{String(ver.verified)}</b> {ver.metastable && <span className="text-sev2">· metastable</span>}</div>
           <div className="mt-1 text-xs text-slate-400">{ver.recommendation}</div>
@@ -105,14 +114,14 @@ export default function Analysis() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* R13 */}
-        {meta && <Card title="R13 · Meta / self-observability" icon="🫀">
+        {meta && <Card title="R13 · Meta / self-observability" icon={<HeartPulse size={16} />}>
           <div className="text-sm">platform SLO {(meta.platform_slo.objective*100).toFixed(1)}% · dead-man's switch: <b className={meta.dead_mans_switch.heartbeat_ok?"text-good":"text-sev1"}>{meta.dead_mans_switch.heartbeat_ok?"beating":"TRIGGERED"}</b></div>
           <div className="label mt-2">the three 14B alerts</div>
           {meta.alerts.map((a: any) => <div key={a.id} className="text-xs"><span className={a.firing?"text-sev1":"text-good"}>{a.firing?"● FIRING":"○ clear"}</span> {a.id} <span className="text-slate-500">— {a.detail}</span></div>)}
         </Card>}
 
         {/* R14 */}
-        {cal && <Card title="R14 · Learn / calibration" icon="🎯">
+        {cal && <Card title="R14 · Learn / calibration" icon={<Target size={16} />}>
           <div className="flex flex-wrap gap-5 text-sm">
             <div><div className="label">precision</div><div className="text-xl font-bold text-good">{cal.attribution_precision ?? "—"}</div></div>
             <div><div className="label">correct abstention</div><div className="text-xl font-bold text-good">{cal.correct_abstention_rate ?? "—"}</div></div>

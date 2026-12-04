@@ -4,7 +4,7 @@
 
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
 
-This repository contains the **full build plan** for CHA-BAGAN OPS AI. The source code is built against this plan during the 24-hour event. All planning lives in [`docs/`](docs/); this README is the entry point and, at build time, becomes the submission README required by Section 15 of the problem statement.
+This repository contains the **working application** (`backend/` + `frontend/`) and its build plan (`docs/`). This README is the submission README required by Section 15 of the problem statement: setup, configuration, run commands, demo roles, reset/seed steps, AI approach, external dependencies, attribution and known limitations.
 
 ---
 
@@ -56,65 +56,131 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 
 ## 6. Status
 
-Planning complete. Implementation follows [`docs/06-BUILD-PLAN.md`](docs/06-BUILD-PLAN.md). Setup, run and reset commands will be filled into Section 7 below as the stack lands.
+**Built and running.** R1–R17 are implemented; scenarios A–H (Part I) and I–R (Part II) all run in the app.
 
-## 7. Setup and run (working today)
+| Check | Command | Result |
+|---|---|---|
+| Part I indicator (R1), all 8 scenarios vs `cases-part1.json` | `python -I backend/scripts/verify_r1.py` | ALL R1 CHECKS PASS |
+| Part I chain (R2–R4) | `python -I backend/scripts/verify_chain.py` | expected behaviour for A–H |
+| Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 24/24 checks pass |
+| Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 
-**Prereqs:** Python 3.10+.
+The Part II checks turn each prose expectation into assertions on the platform's output (e.g. *"recent commit explicitly ruled out"*, *"mesh exonerated, upstream dependency named"*, *"cause removed, symptom persists"*). They never compare against a hard-coded SHA, so regenerated fixtures still exercise the logic.
 
-```bash
-#  the repo is split into two folders:
-#    backend/   — Python domain core, adapters, API, agent, analysis, fixtures, Dockerfile
-#    frontend/  — React + TypeScript + Tailwind operator console (Vite)
+## 7. Setup and run
 
-# --- backend (API on :8080) ---
-cd backend
-python -m pip install -r requirements.txt
-cp .env.example .env               # optional: set ANTHROPIC_API_KEY for the LLM Reasoning adapter
-python -m uvicorn app.api.main:app --port 8080     # (rules adapter runs with no key)
-python -I scripts/verify_r1.py     # R1: all 8 scenarios match cases-part1.json
-python -I scripts/verify_chain.py  # R2/R3/R4 behaviour
+**Prereqs:** Docker Desktop (recommended), or Python 3.10+ and Node 20+ for running without Docker.
 
-# --- frontend (console on :5173, proxies /api -> :8080) ---
-cd frontend
-npm install
-npm run dev                        # open http://localhost:5173
+```
+backend/    Python domain core, adapters, API, agent, analysis, chatbot, fixtures, Dockerfile
+frontend/   React + TypeScript + Tailwind operator console (Vite), Dockerfile + nginx
 ```
 
-### Run the whole thing in Docker (R17 topology: 2 API instances behind a load balancer)
+### 7.1 Configure (optional — everything works without an API key)
 
 ```bash
-# requires Docker Desktop running — from the repo root
-docker compose up --build -d         # one command: frontend + api-1 + api-2 + nginx LB
-# open http://localhost:4000           operator console (React, served by nginx; /api -> LB)
-#      http://localhost:8080           backend API through the load balancer
-docker compose logs -f               # follow logs of all services
+cp backend/.env.example backend/.env       # never commit .env (it is git-ignored)
+```
 
-# the real OpenTelemetry Collector stack (R7) — collector, Prometheus, Loki, Tempo, Grafana:
+| Variable | Value in `.env.example` | Meaning |
+|---|---|---|
+| `CHA_REASONING` | `llm` | `llm` (model + rules fallback), `rules` (no model), `fault` (Scenario R faulty model) |
+| `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
+| `OPENAI_API_KEY` | — | your key; if missing/invalid the app falls back to the rules explainer |
+| `OPENAI_MODEL` | `gpt-5.4-mini-2026-03-17` | any chat-completions model your key can use |
+| `ANTHROPIC_API_KEY`, `CHA_LLM_MODEL` | — | when `LLM_PROVIDER=anthropic` |
+| `CHA_SECRET` | dev value | token-signing secret — set it for anything beyond a demo |
+
+SLO objective, exclusions and page thresholds live in `backend/config/slo.yaml`; agent autonomy, tool allowlist and budgets in `backend/config/agent.yaml` (R1/R16: configuration, not code).
+
+### 7.2 Run the whole thing (Docker — R17 topology)
+
+```bash
+docker compose up --build -d          # frontend + api-1 + api-2 + nginx load balancer
+# console      http://localhost:4000
+# API (via LB) http://localhost:8080   (X-Served-By header shows which instance answered)
+docker compose logs -f
+docker compose down                   # stop   (add -v to also wipe the shared data volume)
+
+# the real OpenTelemetry stack for R7 (collector, Prometheus, Loki, Tempo, Grafana :3000)
 docker compose -f backend/stack/docker-compose.yml up -d
 
-# demonstrate R17 failover — the UI keeps working while an instance is down:
-docker compose stop api-1            # nginx routes to api-2; a replayed action still applies once
-docker compose start api-1           # instance rejoins
-
-docker compose down                  # stop everything   (add -v to wipe the shared data volume)
+# R17 failover demo: the console keeps working while one API instance is down
+docker compose stop api-1   &&   docker compose start api-1
 ```
 
-The two API services are stateless and share one SQLite volume, so any instance serves any request;
-nginx (`backend/deploy/nginx.conf`) skips an instance that fails its passive health check and adds an
-`X-Served-By` header so the failover is visible. Swap the store for Postgres (add a `db:` service) for
-production load.
+After editing `backend/.env`, restart the API so it re-reads the key: `docker compose up -d --force-recreate api-1 api-2 lb`.
 
-**What works now (R1–R17):** honest indicator + exclusions + burn (R1), attribution with evidence /
-decline (R2), blast radius + severity (R3), recovery ladder + safety chain (R4), idempotent execution +
-audit (R5), lifecycle + close-when-closed (R6), real OTel Collect (R7), 72h observe (R8), query
-correlate (R9), mechanism attribute (R10), Git-Saga remediate (R11), cause+symptom verify (R12),
-self-observability (R13), calibration learn (R14), bounded agent + guardrails (R15/R16), load-balanced
-serve (R17) — plus token auth with roles and an LLM Reasoning adapter. See
-[`docs/BUILD-STATUS.md`](docs/BUILD-STATUS.md) for the full matrix.
+### 7.3 Run without Docker (development)
 
-> **Your API key:** never paste it in chat or commit it. Put it in `.env` (git-ignored). It is used by
-> the LLM Reasoning adapter — the next build step. Until then the rules adapter runs with no key.
+```bash
+cd backend && python -m pip install -r requirements.txt
+python -m uvicorn app.api.main:app --port 8080
+cd frontend && npm install && npm run dev        # http://localhost:5173 (proxies /api -> :8080)
+```
+
+## 8. Demo roles
+
+Seeded demo accounts (role switching is sufficient per the statement; production auth is out of scope):
+
+| User | Password | Role | Can |
+|---|---|---|---|
+| `admin` | `admin123` | Platform Engineer | everything, including reset and the agent kill switch |
+| `sre` | `sre123` | SRE On-Call | seed, approve/reject, execute, verify, close |
+| `viewer` | `viewer123` | Service Owner / Manager | read only — every action button is disabled, the API returns 403 |
+
+Override them with `backend/config/users.yaml` (`users: {name: {password, role, name}}`).
+
+## 9. Data: seed and reset
+
+- **Seed**: *Incidents* page → click a scenario card (A–H, each labelled with its name), or *Dashboard* → **Seed A–H**, or `POST /ingest/{A..H}`. Advanced scenarios I–Q replay through the Collector on the *Collect* page (`POST /collect/replay/{id}`) and are analysed on the *Analysis* page.
+- **Reset**: *Incidents* → **reset all** (admin), or `POST /reset`. To wipe the Docker volume completely: `docker compose down -v`.
+- Data persists in SQLite on the shared `appdata` volume, so it survives restarts and is shared by both API instances.
+
+## 10. Using the console
+
+| Page | What it shows |
+|---|---|
+| **Dashboard** | fleet KPIs, the eight-stage workflow funnel, error-budget burn per open incident, severity mix, recent incidents, platform health (Collector, dead-man's switch, kill switch, AI adapter) and R14 calibration |
+| **Incidents** | scenario cards A–H with names, search/filter, and per incident: AI reasoning, honest indicator (R1), blast radius (R3), attribution with evidence chain and ruled-out causes (R2), plan + safety chain with Approve/Reject/Execute/Verify/Close (R4–R6), append-only audit trail |
+| **Demo Simulator** | pick A–H and watch the platform run Collect → Observe → Correlate → Attribute → Decide → Remediate → Verify → Learn against the live backend, with a stage spotlight and a live event stream; play/pause/step, 0.5×–4× speed, optional "act as operator". A runs end-to-end to RESOLVED; H/G/E stop safely and escalate |
+| **Log Analyzer** | upload a real log (drag-drop, file picker or paste; up to 5 MB) or pick a sample. It parses Envoy/Istio access logs, nginx, JSON lines, OTLP JSON, Kubernetes events and plain text; measures the honest user-visible error rate (health checks and mesh-local rate limits excluded) against the 99.9% objective and says **goal met / not met** and whether it pages; detects the failure mechanism (pool overflow, no healthy upstream, OOM, crash loop, DB pool exhaustion, timeouts, TLS, DNS …) and picks the **root** over its symptoms (e.g. OOM → crash loop → gateway 503s); then the LLM writes an interpretation from the computed summary, citing line numbers you can click to jump to. Instruction-like text in the log is flagged and never followed; cited lines not in the evidence sample are dropped. "Ask AI about this log" opens the chatbot on the uploaded log. Sample logs: `backend/fixtures/samples/` (regenerate with `python -I backend/tools/make_sample_logs.py`) |
+| **Bounded Agent** | autonomy/budgets/kill switch and step-by-step agent trajectories, including Q (prompt injection) and R (faulty model) |
+| **Analysis** | R8–R14 on scenarios I–Q: burn-rate ladder, correlation, mechanism-ranked attribution (verdict, discriminator, ruled-out, missing evidence), Git-saga remediation, cause+symptom verification, self-observability, calibration |
+| **Collect** | Collector health and OTLP replay with tail-sampling + dedupe |
+| **Ask CHA-BAGAN** (chat button, bottom-right) | a read-only chatbot that explains any incident or the whole fleet: why it happened, what was ruled out, why an action was held, what happens next |
+
+## 11. AI approach
+
+1. **Deterministic core decides; the model explains.** Indicator, attribution, severity, the safety chain and every state transition are computed in `backend/app/core` (no model involved). This is what makes results reproducible and testable.
+2. **LLM Reasoning adapter** (`backend/app/adapters/reasoning/llm.py`) writes the operator-facing narrative from the computed facts. Rates are sent pre-formatted as percentages. Output must parse as JSON against a fixed schema or the adapter **fails closed** to the rules narrative.
+3. **Guardrails as code, not prompt (R16).**
+   - *INPUT*: log/commit/PR text is wrapped as `<untrusted>` data and scanned in code for injection patterns; only that code scan can flag injection.
+   - *OUTPUT*: schema validation; the model may **lower** confidence but never raise it above the computed attribution.
+   - *POLICY / BUDGET*: the bounded agent (`backend/app/agent.py`) can only call allowlisted typed tools; the safety chain decides execution; identical-plan loops and tool budgets stop the agent and escalate. The kill switch drops it to L0.
+4. **Ask CHA-BAGAN chatbot** (`backend/app/chat.py`, `POST /chat`) answers only from a compact record of the incident (indicator, attribution + evidence, blast radius, plan + safety chain, audit trail). It has **no tools** — it cannot approve, execute or close; asks to act are answered with which role/button does it. Questions are treated as untrusted data and instruction-like text is flagged. If the LLM is unavailable a deterministic rules explainer answers from the same record.
+5. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
+
+## 12. External dependencies
+
+- **Runtime**: Python 3.11, FastAPI, Uvicorn, PyYAML, Jinja2, `openai` (and optionally `anthropic`) — see `backend/requirements*.txt`; React 18, framer-motion, lucide-react, Tailwind CSS, Vite — see `frontend/package.json`.
+- **Infrastructure (Docker)**: nginx (load balancer and static frontend), OpenTelemetry Collector, Prometheus, Loki, Tempo, Grafana (`backend/stack/`).
+- **Hosted service (optional)**: an OpenAI (or Anthropic) API key for the LLM narrative and chatbot. Without it everything still works on the rules adapter.
+
+## 13. Attribution
+
+- Problem statement, baseline fixtures (scenarios A–H, I–Q, the LLM-fault fixture) and acceptance case lists: AI Builders Hackathon 2026 organisers (MU CSE Fest, Metropolitan University, Sylhet; powered by Phitron). All names, services and records are fictional.
+- Open-source libraries listed in Section 12, under their respective licences. Fonts: Inter and JetBrains Mono via Fontsource.
+- AI assistance: parts of the code and documentation were written with Claude Code (Anthropic); commits carry a `Co-Authored-By` trailer.
+
+## 14. Known limitations
+
+- **Remediation is simulated.** Actions (roll_back, revert PR, etc.) are recorded with idempotency keys and verified against the fixtures; nothing is applied to a real cluster or Git remote.
+- **Fixtures bound some Part II checks.** Scenario N's fixture has a single route, so *"blast radius limited to those routes"* is not checked beyond the latency-vs-availability split; scenario O's fixture has no per-service alert stream, so *"one incident"* is checked as *one upstream cause*. Organiser-held calibration ground truth is not in the repo.
+- **Agentic checks**: the kill switch is verified automatically; *L2→L3 level change*, *edited plan executed with the edit recorded* and *trajectory replay* are demonstrated in the console but not yet in `verify_part2.py`.
+- **Storage**: shared SQLite is fine for the demo and for two API instances; swap to Postgres for real load.
+- **Auth**: seeded demo accounts with HMAC tokens — not production identity.
+- **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.
 
 ---
 

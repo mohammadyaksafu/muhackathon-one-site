@@ -2,6 +2,8 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "../auth";
 import { useToast } from "../ui";
+import { LogoMark } from "../components/Logo";
+import { BrainCircuit, ShieldCheck, Workflow } from "lucide-react";
 
 const DEMO = [
   { u: "admin", p: "admin123", role: "Platform Engineer", perm: "full control", c: "text-accent-soft" },
@@ -33,14 +35,19 @@ export default function Login() {
         initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
         <div className="mb-8 text-center">
-          <motion.div className="mx-auto mb-3 grid h-16 w-16 place-items-center rounded-2xl bg-accent-grad text-3xl shadow-glow"
+          <motion.div className="mx-auto mb-4 w-fit rounded-[20px] shadow-glow"
             initial={{ rotate: -8, scale: 0.8 }} animate={{ rotate: 0, scale: 1 }} transition={{ type: "spring", stiffness: 200 }}>
-            🫖
+            <LogoMark size={68} />
           </motion.div>
           <h1 className="bg-gradient-to-r from-white to-slate-400 bg-clip-text text-2xl font-bold tracking-tight text-transparent">
             CHA-BAGAN OPS AI
           </h1>
           <p className="mt-1 text-sm text-slate-500">Agentic AI Incident Commander · Service Mesh</p>
+          <div className="mt-4 flex justify-center gap-2 text-[11px] text-slate-400">
+            {[[<Workflow size={12} />, "8-stage workflow"], [<BrainCircuit size={12} />, "LLM reasoning"], [<ShieldCheck size={12} />, "guardrails in code"]].map(([i, t], k) => (
+              <span key={k} className="flex items-center gap-1 rounded-full border border-line bg-ink-800/60 px-2.5 py-1">{i}{t}</span>
+            ))}
+          </div>
         </div>
 
         <form onSubmit={submit} className="card space-y-4">

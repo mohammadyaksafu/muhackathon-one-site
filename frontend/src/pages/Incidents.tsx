@@ -1,0 +1,315 @@
+import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  BrainCircuit, CheckCircle2, CircleSlash, Crosshair, Gauge, History, Inbox, MessageSquareText, RotateCcw,
+  Search, ShieldCheck, Siren, Target, XCircle, Zap,
+} from "lucide-react";
+import { api } from "../api";
+import { can, useAuth } from "../auth";
+import { useApp } from "../store";
+import type { Incident } from "../types";
+import { BurnMeter, Card, CountUp, SevChip, StatusTag, WorkflowRail, pct, useToast } from "../ui";
+
+export function stageOf(status: string): { active: number; done: number; failedAt: number | null } {
+  switch (status) {
+    case "RESOLVED": return { active: 8, done: 8, failedAt: null };
+    case "VERIFYING": return { active: 6, done: 6, failedAt: null };
+    case "EXECUTING": return { active: 5, done: 5, failedAt: null };
+    case "AWAITING_APPROVAL": return { active: 5, done: 5, failedAt: null };
+    case "ESCALATED": return { active: 5, done: 5, failedAt: 5 };
+    default: return { active: 4, done: 4, failedAt: null };
+  }
+}
+
+const FILTERS = ["all", "open", "SEV-1", "awaiting", "escalated", "resolved"] as const;
+
+export default function Incidents() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const { incidents, refresh, selected, openIncident, catalog, openChat } = useApp();
+  const [inc, setInc] = useState<Incident | null>(null);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<string>("");
+
+  useEffect(() => {
+    if (selected) api.getIncident(selected).then(setInc).catch((e) => toast("err", e.message));
+    else setInc(null);
+  }, [selected]);
+
+  const act = async (fn: () => Promise<Incident>, ok?: string) => {
+    try { const u = await fn(); if (u?.id) { setInc(await api.getIncident(u.id)); openIncident(u.id); } await refresh(); if (ok) toast("ok", ok); }
+    catch (e: any) { toast("err", `${e.status || ""} ${e.message}`); }
+  };
+  const seed = async (s: string) => { setBusy(s); await act(() => api.ingest(s), `Seeded scenario ${s}`); setBusy(""); };
+
+  const list = useMemo(() => incidents.filter((i) => {
+    if (filter === "open" && i.status === "RESOLVED") return false;
+    if (filter === "SEV-1" && i.severity !== "SEV-1") return false;
+    if (filter === "awaiting" && i.status !== "AWAITING_APPROVAL") return false;
+    if (filter === "escalated" && i.status !== "ESCALATED") return false;
+    if (filter === "resolved" && i.status !== "RESOLVED") return false;
+    const t = `${i.id} ${i.title} ${i.service}`.toLowerCase();
+    return !q || t.includes(q.toLowerCase());
+  }), [incidents, filter, q]);
+
+  const partI = catalog.filter((c) => c.part === "I");
+
+  return (
+    <div className="grid h-full min-h-0 grid-cols-[360px_1fr]">
+      <aside className="flex min-h-0 flex-col border-r border-line/70 bg-ink-900/40">
+        <div className="space-y-3 border-b border-line/70 p-4">
+          <div className="flex items-center justify-between">
+            <div className="label">Seed a scenario</div>
+            {can(user?.role, "reset") && (
+              <button className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-sev1"
+                onClick={() => act(async () => { await api.reset(); openIncident(null); return undefined as any; }, "All data reset")}>
+                <RotateCcw size={12} /> reset all
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {partI.map((s, k) => (
+              <motion.button key={s.id} whileTap={{ scale: 0.96 }} whileHover={{ y: -1 }}
+                initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: k * 0.03 }}
+                disabled={!can(user?.role, "seed") || !!busy} onClick={() => seed(s.id)} title={`Seed scenario ${s.id}: ${s.title}`}
+                className="group flex items-center gap-2 rounded-lg border border-line bg-ink-800/70 px-2 py-1.5 text-left transition hover:border-accent-soft/60 disabled:opacity-40">
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-xs font-bold ${busy === s.id ? "bg-accent text-white animate-pulse2" : "bg-accent/15 text-accent-soft"}`}>{s.id}</span>
+                <span className="truncate text-[11.5px] leading-tight text-slate-300 group-hover:text-white">{s.title}</span>
+              </motion.button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <input className="input py-2 pl-9" placeholder="Search incidents…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {FILTERS.map((f) => (
+              <button key={f} onClick={() => setFilter(f)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium capitalize transition ${filter === f ? "bg-accent/20 text-accent-soft ring-1 ring-accent/30" : "text-slate-500 hover:text-slate-200"}`}>{f}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto p-3">
+          <AnimatePresence>
+            {list.map((i, k) => (
+              <motion.button key={i.id} onClick={() => openIncident(i.id)} layout
+                initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }}
+                transition={{ delay: k * 0.025 }} whileHover={{ x: 3 }}
+                className={`relative mb-2 block w-full overflow-hidden rounded-xl border p-3.5 text-left transition
+                  ${i.id === selected ? "border-accent/60 bg-accent/[.07] shadow-glow" : "border-line bg-ink-800/50 hover:border-accent-soft/50"}`}>
+                <span className={`absolute left-0 top-0 h-full w-1 ${i.severity === "SEV-1" ? "bg-sev1" : i.severity === "SEV-2" ? "bg-sev2" : "bg-sev3"}`} />
+                <div className="flex items-center justify-between pl-1.5">
+                  <b className="text-sm text-slate-100">{i.id}</b><SevChip s={i.severity} />
+                </div>
+                <div className="truncate pl-1.5 text-[13px] text-slate-300">{i.title}</div>
+                <div className="mt-1.5 flex items-center justify-between pl-1.5">
+                  <StatusTag s={i.status} />
+                  <span className="font-mono text-[11px] text-slate-500">{pct(i.indicator.user_error_rate)} · {i.indicator.burn_rate}×</span>
+                </div>
+              </motion.button>
+            ))}
+          </AnimatePresence>
+          {list.length === 0 && (
+            <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-slate-600">
+              <Inbox size={28} /> {incidents.length ? "No incidents match this filter." : "No incidents yet. Seed a scenario above."}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <section className="min-h-0 overflow-auto p-6">
+        <AnimatePresence mode="wait">
+          {!inc ? (
+            <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="flex h-full flex-col items-center justify-center gap-3 text-slate-500">
+              <div className="grid h-16 w-16 place-items-center rounded-2xl bg-ink-800 ring-1 ring-line"><Crosshair size={28} /></div>
+              <div className="text-sm">Select an incident to inspect the full evidence chain</div>
+            </motion.div>
+          ) : (
+            <motion.div key={inc.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <Detail inc={inc} role={user?.role} act={act} onAsk={(seed) => openChat(inc.id, seed)} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
+    </div>
+  );
+}
+
+export function Detail({ inc, role, act, onAsk }: {
+  inc: Incident; role?: string; act: (fn: () => Promise<Incident>, ok?: string) => void; onAsk: (seed?: string) => void;
+}) {
+  const ind = inc.indicator, at = inc.attribution, bl = inc.blast, pl = inc.plan;
+  const verified = !!inc.recovery?.verified;
+  const st = stageOf(inc.status);
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      {/* hero */}
+      <motion.div className="card overflow-hidden" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+        <div className={`pointer-events-none absolute inset-x-0 top-0 h-1 ${inc.severity === "SEV-1" ? "bg-sev1" : inc.severity === "SEV-2" ? "bg-sev2" : "bg-sev3"}`} />
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-white">{inc.id}</h1>
+              <SevChip s={inc.severity} /><StatusTag s={inc.status} />
+            </div>
+            <div className="mt-1 text-lg text-slate-300">{inc.title}</div>
+            <div className="mt-0.5 text-xs text-slate-500">service <b className="text-slate-300">{inc.service}</b> · scenario {inc.scenario}</div>
+          </div>
+          <div className="flex gap-2">
+            <button className="btn" onClick={() => onAsk("Explain this incident: what broke, why, and what happens next?")}><MessageSquareText size={15} /> Explain</button>
+            <button className="btn btn-primary sheen-hover" onClick={() => onAsk()}><BrainCircuit size={15} /> Ask AI</button>
+          </div>
+        </div>
+        <div className="mt-6"><WorkflowRail {...st} /></div>
+      </motion.div>
+
+      {/* AI reasoning */}
+      <Card title="AI Reasoning" subtitle="LLM narrative over the computed evidence — guardrails enforced in code" icon={<BrainCircuit size={16} />} i={1}
+        right={<span className="chip border-accent/30 bg-accent/10 text-accent-soft">{inc.reasoning?.adapter}{inc.reasoning?.injection_flagged ? " · ⚠ injection flagged" : ""}</span>}>
+        <p className="text-[15px] leading-relaxed text-slate-200">{inc.narrative}</p>
+        {inc.reasoning?.abstain && <p className="mt-3 rounded-lg border border-sev2/30 bg-sev2/10 px-3 py-2 text-xs text-sev2">⚠ Low confidence — routed to manual review (input preserved)</p>}
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="R1 · Honest indicator" subtitle="edge SLI after exclusions" icon={<Gauge size={16} />} i={2}>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="rounded-xl border border-line bg-ink-900/60 p-3">
+              <div className="label">dashboard (raw)</div>
+              <div className="mt-1 text-2xl font-bold text-slate-300"><CountUp value={ind.raw_error_rate * 100} decimals={2} suffix="%" /></div>
+            </div>
+            <div className={`rounded-xl border p-3 ${ind.pages ? "border-sev1/40 bg-sev1/10" : "border-good/40 bg-good/10"}`}>
+              <div className="label">user-visible</div>
+              <div className={`mt-1 text-2xl font-bold ${ind.pages ? "text-sev1" : "text-good"}`}><CountUp value={ind.user_error_rate * 100} decimals={ind.user_error_rate < 0.01 ? 3 : 2} suffix="%" /></div>
+            </div>
+          </div>
+          <div className="mt-4"><BurnMeter burn={ind.burn_rate} threshold={ind.page_threshold} /></div>
+          {ind.exclusions.some((e) => e.removed > 0) && (
+            <div className="mt-4 space-y-1.5">
+              <div className="label">excluded from the user-visible rate</div>
+              {ind.exclusions.filter((e) => e.removed > 0).map((e) => (
+                <div key={e.id} className="flex items-center justify-between rounded-lg bg-ink-900/60 px-3 py-1.5 text-xs">
+                  <span className="text-slate-300">{e.id}</span>
+                  <span className="text-slate-500">{e.removed.toLocaleString()} req · {e.removed_errors.toLocaleString()} errors</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card title="R3 · Blast radius & severity" subtitle={bl.severity_reason} icon={<Zap size={16} />} i={3}>
+          <div className="space-y-3 text-sm">
+            <div><div className="label mb-1">affected services</div>
+              <div className="flex flex-wrap gap-1.5">{bl.affected_services.length ? bl.affected_services.map((s) => <span key={s} className="chip border-line bg-ink-900 text-slate-300">{s}</span>) : <span className="text-slate-500">—</span>}</div></div>
+            <div><div className="label mb-1">affected routes</div>
+              <div className="flex flex-wrap gap-1.5">{bl.affected_routes.length ? bl.affected_routes.map((s) => <code key={s} className="mono-code">{s}</code>) : <span className="text-slate-500">—</span>}</div></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-lg bg-ink-900/60 p-2.5"><div className="label">user / internal</div><div className="mt-0.5 text-slate-200">{pct(bl.user_visible_error_rate)} / {bl.internal_error_rate != null ? pct(bl.internal_error_rate) : "—"}</div></div>
+              <div className="rounded-lg bg-ink-900/60 p-2.5"><div className="label">retry amplification</div><div className="mt-0.5 text-slate-200">{bl.amplification_factor ? `×${bl.amplification_factor}` : "—"}</div></div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <Card title={`R2 · Attribution${at.attributed ? ` · ${at.confidence} confidence` : " · declined"}`} subtitle="cause found by mechanism, never by recency" icon={<Target size={16} />} i={4}
+        right={at.attributed ? <span className="chip border-good/40 bg-good/10 text-good">attributed</span> : <span className="chip border-sev2/40 bg-sev2/10 text-sev2">declined</span>}>
+        {at.attributed ? (
+          <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
+            <div className="rounded-xl border border-line bg-ink-900/60 p-4">
+              <code className="mono-code">{at.object_kind}/{at.object_name}</code>
+              <div className="mt-2 break-all font-mono text-xs text-slate-400">{at.field}</div>
+              <div className="mt-3 flex items-center gap-3 text-lg font-bold">
+                <span className="text-slate-400 line-through decoration-sev1/70">{at.previous_value}</span>
+                <span className="text-slate-600">→</span>
+                <span className="text-sev1">{at.current_value}</span>
+              </div>
+              <div className="mt-3 text-xs text-slate-500">commit <code className="mono-code">{at.change_event}</code> · {at.author}</div>
+              {at.mechanism && <div className="mt-1 text-xs text-slate-400">mechanism: <span className="text-slate-200">{at.mechanism}</span></div>}
+            </div>
+            <div className="space-y-3">
+              <div>
+                <div className="label mb-1.5">evidence chain</div>
+                <ol className="relative space-y-2 border-l border-accent/30 pl-4">
+                  {at.evidence.map((e, k) => (
+                    <motion.li key={k} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + k * 0.06 }} className="relative text-xs">
+                      <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-ink-800 bg-accent-soft" />
+                      <span className="font-semibold uppercase text-accent-soft">{e.kind}</span> <code className="mono-code">{e.ref}</code>
+                      <div className="mt-0.5 text-slate-400">{e.detail}</div>
+                    </motion.li>
+                  ))}
+                </ol>
+              </div>
+              {at.ruled_out.length > 0 && <div><div className="label mb-1">ruled out</div>{at.ruled_out.map((r, k) => <div key={k} className="flex gap-1.5 text-xs text-slate-500"><XCircle size={13} className="mt-0.5 shrink-0 text-slate-600" />{r}</div>)}</div>}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-sev2/30 bg-sev2/5 p-4">
+            <p className="text-sm text-sev2">{at.decline_reason}</p>
+            <div className="label mb-1 mt-3">missing evidence</div>
+            {at.missing_evidence.map((m, k) => <div key={k} className="flex gap-1.5 text-xs text-slate-400"><CircleSlash size={13} className="mt-0.5 shrink-0" />{m}</div>)}
+          </div>
+        )}
+      </Card>
+
+      <Card title="R4 · Plan & safety chain" subtitle={pl.disposition_reason} icon={<ShieldCheck size={16} />} i={5}
+        right={<StatusTag s={pl.disposition.toUpperCase()} />}>
+        <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
+          <div className="rounded-xl border border-line bg-ink-900/60 p-4 text-sm">
+            <div className="label">proposed action</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2"><code className="mono-code text-sm">{pl.actions[0].action}</code>
+              <span className="chip border-line text-slate-400">{pl.actions[0].ladder_level}</span>
+              <span className="chip border-line text-slate-400">{pl.actions[0].idempotency_class}</span>
+              <span className={`chip ${pl.actions[0].reversible ? "border-good/40 text-good" : "border-sev1/40 text-sev1"}`}>{pl.actions[0].reversible ? "reversible" : "irreversible"}</span></div>
+            <p className="mt-2 text-slate-400">{pl.actions[0].rationale}</p>
+          </div>
+          <div className="space-y-1">
+            <div className="label mb-1">safety chain</div>
+            {pl.guard_trail.map((g, k) => (
+              <motion.div key={k} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.25 + k * 0.05 }}
+                className={`flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ${g.passed ? "bg-good/5" : "bg-sev1/10"}`}>
+                {g.passed ? <CheckCircle2 size={14} className="mt-px shrink-0 text-good" /> : <XCircle size={14} className="mt-px shrink-0 text-sev1" />}
+                <span className="font-semibold text-slate-200">{g.guard}</span>
+                <span className="text-slate-500">— {g.reason}</span>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-line/60 pt-4">
+          <ActBtn primary show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "approve")} onClick={() => act(() => api.approve(inc.id), "Approved")}>Approve</ActBtn>
+          <ActBtn show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "reject")} onClick={() => act(() => api.reject(inc.id, "operator rejected"), "Rejected")}>Reject</ActBtn>
+          <ActBtn show={inc.status === "EXECUTING"} ok={can(role, "execute")} onClick={() => act(() => api.execute(inc.id), "Executed (idempotent)")}>Execute</ActBtn>
+          <ActBtn show={inc.status === "VERIFYING"} ok={can(role, "verify")} onClick={() => act(() => api.verify(inc.id), "Verified recovery")}>Verify recovery</ActBtn>
+          <ActBtn show={inc.status === "VERIFYING" && verified} ok={can(role, "close")} onClick={() => act(() => api.close(inc.id), "Incident resolved")}>Close</ActBtn>
+          {!can(role, "approve") && <span className="self-center text-xs text-slate-500">read-only role: actions disabled</span>}
+        </div>
+      </Card>
+
+      <Card title="Audit trail" subtitle="every transition, actor and reason — append-only" icon={<History size={16} />} i={6}>
+        <ol className="relative space-y-2.5 border-l border-line pl-5">
+          {(inc.history ?? []).map((h, k) => (
+            <motion.li key={k} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: k * 0.02 }} className="relative text-xs">
+              <span className={`absolute -left-[25px] top-0.5 grid h-3 w-3 place-items-center rounded-full border-2 border-ink-800 ${/refused|declined|escalat/.test(h.event_type) ? "bg-sev2" : /resolved|verified|closed/.test(h.event_type) ? "bg-good" : "bg-accent-soft"}`} />
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="font-semibold text-slate-200">{h.event_type.replace(/_/g, " ")}</span>
+                <span className="text-slate-600">{h.actor ?? "system"}</span>
+                <span className="font-mono text-[10px] text-slate-600">{new Date(h.timestamp).toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka" })}</span>
+              </div>
+              {h.note && <div className="text-slate-500">{h.note}</div>}
+            </motion.li>
+          ))}
+        </ol>
+      </Card>
+      <div className="flex items-center justify-center gap-2 pb-4 text-[11px] text-slate-600"><Siren size={12} /> incidents close only after a human confirms a verified recovery</div>
+    </div>
+  );
+}
+
+function ActBtn({ show, ok, primary, onClick, children }:
+  { show: boolean; ok: boolean; primary?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <motion.button whileTap={{ scale: 0.96 }} className={`btn ${primary ? "btn-primary sheen-hover" : ""}`}
+      disabled={!(show && ok)} onClick={onClick}>{children}</motion.button>
+  );
+}

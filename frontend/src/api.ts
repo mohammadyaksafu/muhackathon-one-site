@@ -42,6 +42,15 @@ export const api = {
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
+  catalog: () => req<{ id: string; title: string; part: "I" | "II" }[]>("GET", "/scenarios/catalog"),
+  chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown) =>
+    req<{ answer: string; source: string; model?: string; note?: string; injection_flagged?: boolean }>(
+      "POST", "/chat", { message, incident_id, history, log_report }),
+  // Log Analyzer
+  logSamples: () => req<{ name: string; bytes: number }[]>("GET", "/logs/samples"),
+  logSample: (name: string) => req<{ name: string; content: string }>("GET", `/logs/samples/${encodeURIComponent(name)}`),
+  analyzeLog: (filename: string, content: string, use_llm = true) =>
+    req<any>("POST", "/logs/analyze", { filename, content, use_llm }),
   // R15/R16 agent
   agentScenarios: () => req<string[]>("GET", "/agent/scenarios"),
   agentConfig: () => req<any>("GET", "/agent/config"),

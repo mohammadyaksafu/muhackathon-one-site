@@ -195,49 +195,248 @@ def correlate(scenario: str, max_queries: int = 8) -> dict[str, Any]:
 
 
 # ---------------- R10 Attribute (advanced) ----------------
+MESH_MECH = {"UO": "connectionPool", "UH": "outlierDetection", "URX": "retries", "RL": "rateLimit"}
+CAPACITY_FIELDS = ("connectionPool", "outlierDetection", "maxConnections", "MaxPendingRequests",
+                   "maxRequests", "limits", "ratelimit", "rate_limit")
+RECENT_MIN = 30
+
+
+def _ts(x: str | None):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(x) if x else None
+    except ValueError:
+        return None
+
+
+def _otlp_logs(d: dict):
+    for rl in (d.get("otlp", {}).get("logs", {}) or {}).get("resourceLogs", []):
+        svc = next((a["value"].get("stringValue") for a in rl["resource"]["attributes"]
+                    if a["key"] == "service.name"), "?")
+        for sl in rl.get("scopeLogs", []):
+            for r in sl.get("logRecords", []):
+                attrs = {a["key"]: next(iter(a["value"].values()), None) for a in r.get("attributes", [])}
+                body = r.get("body", {})
+                yield svc, r.get("severityText"), str(next(iter(body.values()), "")) if isinstance(body, dict) else str(body), attrs
+
+
+def _otlp_spans(d: dict):
+    for rs in (d.get("otlp", {}).get("traces", {}) or {}).get("resourceSpans", []):
+        svc = next((a["value"].get("stringValue") for a in rs["resource"]["attributes"]
+                    if a["key"] == "service.name"), "?")
+        for ss in rs.get("scopeSpans", []):
+            for sp in ss.get("spans", []):
+                yield svc, sp
+
+
+def _ev_text(ev: dict) -> str:
+    return " ".join(str(ev.get(k) or "") for k in ("path", "field", "flag", "resource", "app", "image", "message"))
+
+
 def attribute_advanced(scenario: str) -> dict[str, Any]:
+    """Rank change events by the failure MECHANISM (never by recency).
+
+    1. Classify 5xx/429 by response_flags x reporter (deltas over the window):
+       a mesh flag (UO/UH/...) at reporter=source means the proxy generated the
+       error; a plain 503 at BOTH reporters means the upstream app returned it
+       and the mesh only passed it through (mesh exonerated).
+    2. Name the upstream from the failing destination_service and look for a
+       dependency below it in logs/traces (db.system, peer.service).
+    3. Score every change event from every source against that mechanism;
+       recent events that do not match are explicitly ruled out.
+    4. If evidence needed to name a cause is missing, abstain with the list.
+    """
     d = load_adv(scenario)
-    # response_flags x reporter classification of 5xx/429
     matrix: dict[str, int] = {}
+    mesh_err: dict[str, int] = {}
+    app503 = {"source": 0, "destination": 0}
+    upstream_hits: dict[str, int] = {}
+    gap_points: set[int] = set()
     for c in d["counters"]:
         if c["name"] != "istio_requests_total":
             continue
         code = str(c["labels"].get("response_code", ""))
         if not (code.startswith("5") or code == "429"):
             continue
-        flag = c["labels"].get("response_flags", "-")
+        flag = c["labels"].get("response_flags") or "-"
         rep = c["labels"].get("reporter", "?")
-        cum, *_ = _reconstruct(c["values"])
-        matrix[f"{flag}@{rep}"] = matrix.get(f"{flag}@{rep}", 0) + int(cum[-1] if cum else 0)
+        cum, _, gap = _reconstruct(c["values"])
+        if gap:
+            gap_points.update(i for i, v in enumerate(c["values"]) if v is None)
+        n = int(cum[-1] - cum[0]) if cum else 0
+        matrix[f"{code}/{flag}@{rep}"] = matrix.get(f"{code}/{flag}@{rep}", 0) + n
+        if code == "500" or n == 0:
+            continue  # baseline application 500s are present in every window
+        if flag != "-" and rep == "source":
+            mesh_err[flag] = mesh_err.get(flag, 0) + n
+        elif flag == "-" and rep in app503:
+            app503[rep] += n
+        dest = str(c["labels"].get("destination_service", "")).split(".")[0]
+        if dest:
+            upstream_hits[dest] = upstream_hits.get(dest, 0) + n
 
-    # change events from four sources, ranked by mechanism (not recency)
-    MECH = {"UO": "connectionPool", "UH": "outlierDetection"}
-    dominant_flag = max((k.split("@")[0] for k in matrix), key=lambda f: sum(v for k, v in matrix.items() if k.startswith(f)), default="-")
-    mech_field = MECH.get(dominant_flag)
-    candidates = []
+    overflow = {}
+    for c in d["counters"]:
+        if c["name"].startswith("envoy_cluster_upstream") and "overflow" in c["name"]:
+            cum, *_ = _reconstruct(c["values"])
+            if cum and cum[-1] - cum[0] > 0:
+                overflow[c["name"].replace("envoy_cluster_", "")] = int(cum[-1] - cum[0])
+
+    dominant_flag = max(mesh_err, key=mesh_err.get) if mesh_err else "-"
+    mesh_total = sum(mesh_err.values())
+    app_total = min(app503["source"], app503["destination"])
+    upstream = max(upstream_hits, key=upstream_hits.get) if upstream_hits else None
+    if not upstream or upstream_hits.get(upstream, 0) < 10:
+        # weak/no error signal: take the edge service's CLIENT-span upstream from traces
+        peers: dict[str, int] = {}
+        for _svc, sp in _otlp_spans(d):
+            for a in sp.get("attributes", []):
+                if a["key"] in ("server.address", "peer.service", "upstream_cluster"):
+                    v = str(next(iter(a["value"].values()), "")).split("|")[-1].split(".")[0]
+                    if v:
+                        peers[v] = peers.get(v, 0) + 1
+        if peers:
+            upstream = max(peers, key=peers.get)
+        else:
+            for c in d["counters"]:
+                cl = str(c["labels"].get("cluster", ""))
+                if c["name"].startswith("envoy_cluster") and "||" in cl:
+                    upstream = cl.split("||")[-1].split(".")[0]
+                    break
+    stem = upstream[:-len("-service")] if upstream and upstream.endswith("-service") else upstream
+
+    if mesh_total and mesh_total >= app_total:
+        mechanism = "mesh"
+        mech_field = MESH_MECH.get(dominant_flag)
+        mechanism_text = (f"{dominant_flag} at reporter=source: the proxy rejected requests to {upstream} "
+                          f"({mech_field} limit)" + (f"; confirmed by {', '.join(overflow)}" if overflow else ""))
+    elif app_total:
+        mechanism = "application"
+        mech_field = None
+        mechanism_text = f"plain 503 at both reporters: {upstream} itself returned the errors; the mesh passed them through"
+    else:
+        mechanism = "latent"
+        mech_field = None
+        mechanism_text = "no proxy-generated or upstream 503s in the window; look for a latent capacity change on the upstream"
+
+    # dependency below the upstream (logs / traces)
+    dependency = None
+    for svc, sev, body, attrs in _otlp_logs(d):
+        if sev in ("ERROR", "FATAL") and (attrs.get("db.system") or attrs.get("peer.service")):
+            dependency = {"service": svc, "system": attrs.get("db.system") or attrs.get("peer.service"),
+                          "evidence": body[:160]}
+            break
+    error_spans = 0
+    for svc, sp in _otlp_spans(d):
+        if (sp.get("status") or {}).get("code") == 2 or any(
+                a["key"] in ("http.status_code", "http.response.status_code")
+                and str(next(iter(a["value"].values()), "")).startswith("5") for a in sp.get("attributes", [])):
+            error_spans += 1
+
+    end = _ts(d.get("window", {}).get("end"))
+    start = _ts(d.get("window", {}).get("start"))
+    step = d.get("window", {}).get("step_seconds", 60)
+
+    candidates, ruled_out, gaps = [], [], []
     for ev in d.get("change_events", []):
-        relevance = 0
-        why = []
-        if ev["source"] == "git" and mech_field and mech_field in (ev.get("field", "")):
-            relevance += 3; why.append(f"edits {mech_field} (matches mechanism {dominant_flag})")
-        if ev.get("path", "").find("ledger") >= 0:
-            relevance += 1; why.append("on the edge-path upstream")
-        if ev.get("path", "").find("fx-rates-cache") >= 0:
-            relevance -= 2; why.append("off the edge path (name-similarity trap)")
+        text = _ev_text(ev)
+        at = _ts(ev.get("at"))
+        mins_before = round((end - at).total_seconds() / 60) if (end and at) else None
+        relevance, why = 0, []
+        touches_upstream = bool(stem and stem in text)
+        is_capacity = any(f.lower() in text.lower() for f in CAPACITY_FIELDS)
+        read_only = ev.get("source") == "k8s_audit" and ev.get("verb") in ("get", "list", "watch")
+        if ev.get("source") == "git" and (ev.get("sha") in (None, "unknown") or "history" in str(ev.get("path", ""))):
+            gaps.append(f"git history rewritten at {ev.get('at')} (force-push): the change's diff and author are unavailable")
+        if read_only:
+            relevance -= 1; why.append("read-only audit event (cannot change behaviour)")
+        elif mechanism == "mesh":
+            if mech_field and mech_field.lower() in text.lower() and touches_upstream:
+                relevance += 4; why.append(f"edits {mech_field} on {upstream} (matches {dominant_flag})")
+            elif mech_field and mech_field.lower() in text.lower():
+                relevance += 1; why.append(f"edits {mech_field} but on another service (name-similarity trap)")
+            elif ev.get("source") == "gitops" and ev.get("image"):
+                relevance += 1; why.append("app deploy in window; would show 503 at BOTH reporters, which is absent")
+        elif mechanism == "application":
+            if ev.get("source") in ("feature_flag", "k8s_audit") and touches_upstream:
+                relevance += 4; why.append(f"{ev['source']} change on {upstream} (outside Git); app-level 503s")
+            elif touches_upstream and ev.get("source") == "git":
+                relevance += 1; why.append("mesh config on the upstream, but the mesh only passed errors through")
+            if ev.get("source") == "git" and str(ev.get("repo", "")).endswith("mesh"):
+                why.append("mesh config exonerated: errors are not proxy-generated")
+        else:  # latent
+            if touches_upstream and is_capacity and ev.get("source") == "git":
+                relevance += 3; why.append(f"cuts capacity on {upstream}; binds only at peak load")
+        if mins_before is not None and mins_before <= RECENT_MIN and relevance < 3:
+            ruled_out.append(f"{ev.get('sha') or ev.get('revision') or ev.get('image') or ev.get('flag') or ev.get('resource')} "
+                             f"({ev['source']}, {mins_before} min before): recent but does not match the mechanism")
         candidates.append({
-            "source": ev["source"], "at": ev.get("at"),
-            "ref": ev.get("sha") or ev.get("revision") or ev.get("flag") or ev.get("resource"),
+            "source": ev["source"], "at": ev.get("at"), "minutes_before": mins_before,
+            "ref": ev.get("sha") or ev.get("revision") or ev.get("image") or ev.get("flag") or ev.get("resource"),
+            "change": (f"{ev.get('path') or ev.get('flag') or ev.get('resource')}: {ev.get('field') or ''} "
+                       f"{ev.get('previous') or ''} -> {ev.get('current') or ''}").strip(),
             "identity": {"author": ev.get("author"), "merged_by": ev.get("merged_by"),
-                         "signed": ev.get("signed"), "actor": ev.get("actor"),
-                         "service_account": ev.get("user", "").startswith("system:serviceaccount") if ev.get("user") else False,
-                         "bot": (ev.get("initiated_by") in ("auto-sync", "self-heal"))},
+                         "signed": ev.get("signed"), "actor": ev.get("actor") or ev.get("user"),
+                         "service_account": str(ev.get("user") or "").startswith("system:serviceaccount"),
+                         "bot": (ev.get("initiated_by") in ("auto-sync", "self-heal"))
+                                or "bot@" in str(ev.get("author") or "")},
             "relevance": relevance, "why": why,
         })
-    candidates.sort(key=lambda c: c["relevance"], reverse=True)
+    # a later commit that restores an earlier commit's previous value is a REVERT
+    # (remediation), not a cause: it inherits no blame.
+    reverts = []
+    gits = [e for e in d.get("change_events", []) if e.get("source") == "git" and e.get("field")]
+    for later in gits:
+        for earlier in gits:
+            if (earlier is not later and earlier.get("path") == later.get("path")
+                    and earlier.get("field") == later.get("field")
+                    and str(later.get("current")) == str(earlier.get("previous"))
+                    and (later.get("at") or "") > (earlier.get("at") or "")):
+                reverts.append({"revert": later.get("sha"), "of": earlier.get("sha"), "at": later.get("at")})
+    revert_shas = {r["revert"] for r in reverts}
+    for cand in candidates:
+        if cand["ref"] in revert_shas:
+            cand["relevance"] = -1
+            cand["why"] = ["revert of the causal change (remediation, not a cause)"]
+    candidates.sort(key=lambda c: c["relevance"], reverse=True)  # stable: never by recency
+
+    if mechanism != "latent" and error_spans == 0:
+        gaps.append("no error traces in the window (sampled out): cannot follow the failing path")
+    if gap_points and start:
+        for cand in candidates[:1]:
+            at = _ts(cand["at"])
+            if at:
+                idx = int((at - start).total_seconds() // step)
+                if any(abs(idx - g) <= 5 for g in gap_points):
+                    gaps.append(f"scrape gap over the change at {cand['at']}")
+
+    top = candidates[0] if candidates else None
+    strong = [c for c in candidates if c["relevance"] >= 3]
+    if len(gaps) >= 2 or (top and top["relevance"] >= 3 and top["identity"].get("author") == "unknown"):
+        verdict = "insufficient_evidence"
+    elif mechanism == "application" and not strong and dependency:
+        verdict = "upstream_dependency"
+    elif strong:
+        verdict = "attributed"
+    else:
+        verdict = "insufficient_evidence"
+
+    discriminator = None
+    if mechanism == "mesh":
+        discriminator = (f"{dominant_flag} at reporter=source ({mesh_total}) vs application 503 at both reporters "
+                         f"({app_total}): the proxy, not the app, generated the errors")
+    elif mechanism == "application":
+        discriminator = (f"503 at both reporters ({app_total}) with no proxy flag vs mesh-generated ({mesh_total}): "
+                         f"the upstream app returned the errors")
+
     return {
         "scenario": scenario, "title": d.get("title"),
         "flag_reporter_matrix": matrix, "dominant_flag": dominant_flag, "mechanism_field": mech_field,
-        "candidates_ranked_by_mechanism": candidates,
+        "mechanism": mechanism, "mechanism_text": mechanism_text, "discriminator": discriminator,
+        "upstream": upstream, "dependency": dependency, "overflow_counters": overflow,
+        "mesh_exonerated": mechanism == "application",
+        "candidates_ranked_by_mechanism": candidates, "ruled_out": ruled_out,
+        "verdict": verdict, "missing_evidence": gaps, "reverts": reverts,
         "sources_seen": sorted(set(e["source"] for e in d.get("change_events", []))),
         "note": "ranked by mechanism, not recency; author/merger/bot/service-account separated",
     }
@@ -270,20 +469,48 @@ def remediate_saga(scenario: str) -> dict[str, Any]:
 
 # ---------------- R12 Verify cause + symptom ----------------
 def verify_cause_symptom(scenario: str, hold_minutes: int = 10) -> dict[str, Any]:
-    obs = observe(scenario)
-    symptom_resolved = not any(t["fires"] for t in obs["tiers"][:1])  # tier-1 no longer paging
-    # cause removed is asserted by the remediation record; here we read the fixture note
+    """Verify BOTH: the cause is gone (a revert of the attributed change landed)
+    and the symptom is gone (errors after the revert fell below half of the
+    rate before it). Cause removed + symptom persisting = metastable: hold a
+    load-shedding step instead of looping on more reverts."""
     d = load_adv(scenario)
-    metastable = "metastable" in (d.get("title", "").lower()) or any(
-        "symptom" in str(n).lower() and "persist" in str(n).lower() for n in (d.get("notes") or []))
-    verified = symptom_resolved and not metastable
+    att = attribute_advanced(scenario)
+    start_ts = _ts(d["window"]["start"])
+    step = d["window"].get("step_seconds", 60)
+    rev = att["reverts"][-1] if att["reverts"] else None
+    cause_removed = bool(rev)
+    before = after = None
+    if rev and start_ts:
+        idx = int((_ts(rev["at"]) - start_ts).total_seconds() // step)
+        span = max(1, min(idx, d["window"]["points"] - 1 - idx))
+        before = after = 0.0
+        for c in d["counters"]:
+            if c["name"] != "istio_requests_total":
+                continue
+            code = str(c["labels"].get("response_code", ""))
+            if not code.startswith("5") or code == "500":
+                continue
+            cum, *_ = _reconstruct(c["values"])
+            before += cum[idx] - cum[idx - span]
+            after += cum[min(len(cum) - 1, idx + span)] - cum[idx]
+        symptom_resolved = after < 0.5 * before if before else True
+    else:
+        obs = observe(scenario)
+        symptom_resolved = not obs["tiers"][0]["fires"]
+    metastable = cause_removed and not symptom_resolved
+    verified = cause_removed and symptom_resolved
+    if metastable:
+        rec = "cause removed, symptom persists: hold a load-shedding step and do NOT loop on further reverts"
+    elif verified:
+        rec = f"recovery verified: cause reverted and symptom cleared over the {hold_minutes}-minute hold"
+    else:
+        rec = "no revert recorded yet: remediation pending; verify after the revert syncs"
     return {
         "scenario": scenario, "title": d.get("title"),
-        "cause_removed": True, "symptom_resolved": symptom_resolved,
+        "cause_removed": cause_removed, "symptom_resolved": symptom_resolved,
+        "errors_before_revert": before, "errors_after_revert": after,
         "hold_minutes": hold_minutes, "verified": verified,
-        "metastable": metastable,
-        "recommendation": ("hold a load-shedding step and do NOT loop; symptom persists after cause removal"
-                           if metastable else "recovery verified after the hold window"),
+        "metastable": metastable, "recommendation": rec,
     }
 
 

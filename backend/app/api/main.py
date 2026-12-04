@@ -321,6 +321,97 @@ def reset(user: dict = Depends(require("reset"))):
     return {"status": "reset"}
 
 
+# ---- scenario catalog (names for the console) ----
+_CATALOG_CACHE: list[dict] | None = None
+
+
+@app.get("/scenarios/catalog")
+def scenario_catalog(user: dict = Depends(require("read"))):
+    global _CATALOG_CACHE
+    if _CATALOG_CACHE is None:
+        import json as _json
+        out = []
+        for sid in SCENARIOS:
+            out.append({"id": sid, "title": load_scenario(sid).title, "part": "I"})
+        for sid in ADVANCED:
+            try:
+                d = _json.loads((FIXTURES_DIR / "advanced" / f"scenario-{sid}.json").read_text(encoding="utf-8"))
+                out.append({"id": sid, "title": d.get("title"), "part": "II"})
+            except FileNotFoundError:
+                pass
+        out.append({"id": "R", "title": "Faulty model", "part": "II"})
+        _CATALOG_CACHE = out
+    return _CATALOG_CACHE
+
+
+# ---- Log Analyzer: upload real logs, find the problem, check the SLO goal ----
+from app import logs as _logs
+
+SAMPLES_DIR = FIXTURES_DIR / "samples"
+
+
+@app.get("/logs/samples")
+def log_samples(user: dict = Depends(require("read"))):
+    out = []
+    for p in sorted(SAMPLES_DIR.glob("*")):
+        if p.suffix in (".log", ".jsonl", ".json", ".txt"):
+            out.append({"name": p.name, "bytes": p.stat().st_size})
+    return out
+
+
+@app.get("/logs/samples/{name}")
+def log_sample(name: str, user: dict = Depends(require("read"))):
+    p = (SAMPLES_DIR / name).resolve()
+    if p.parent != SAMPLES_DIR.resolve() or not p.is_file():
+        raise NotFound("sample", name)
+    return {"name": p.name, "content": p.read_text(encoding="utf-8")}
+
+
+@app.post("/logs/analyze")
+def logs_analyze(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("read"))):
+    content = body.get("content")
+    if not isinstance(content, str) or not content.strip():
+        return _error("INVALID", 422, "content is required", "send {filename, content} with the log text")
+    if len(content.encode("utf-8", "ignore")) > _logs.MAX_BYTES:
+        return _error("TOO_LARGE", 413, "log too large", f"limit is {_logs.MAX_BYTES // (1024 * 1024)} MB; upload a time window around the incident")
+    slo = load_slo()
+    rep = _logs.analyze(content, filename=str(body.get("filename") or "upload.log")[:120],
+                        objective=float(body.get("objective") or service_objective(slo)),
+                        page_threshold=page_threshold(slo))
+    rep["interpretation"] = (_logs.llm_interpretation(rep, svc.reasoner) if body.get("use_llm", True)
+                             else rep["rules_interpretation"])
+    return rep
+
+
+# ---- "Ask CHA-BAGAN" incident explainer (read-only chatbot) ----
+from app import chat as _chat
+
+
+@app.post("/chat")
+def chat(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("read"))):
+    question = str(body.get("message", "")).strip()
+    if not question:
+        return _error("INVALID", 422, "message is required", "send {message, incident_id?, history?}")
+    iid = body.get("incident_id")
+    if not iid and isinstance(body.get("log_report"), dict):
+        record = _logs.chat_record(body["log_report"])
+        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+        out["incident_id"] = None
+        return out
+    if iid:
+        inc = svc.get(iid)
+        if inc is None:
+            raise NotFound("incident", iid)
+        inc = dict(inc)
+        inc["history"] = svc.history(iid)
+        record = _chat.incident_record(inc)
+    else:
+        record = _chat.fleet_record(svc.list())
+    out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+    out["incident_id"] = iid
+    return out
+
+
 # ---- operator UI ----
 @app.get("/", response_class=HTMLResponse)
 def ui():
