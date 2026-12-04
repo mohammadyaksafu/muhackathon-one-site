@@ -6,6 +6,12 @@
 #   docker compose down               # stop (add -v to also wipe the demo data)
 #
 #   browser ──> frontend :4000 ──/api──> lb :8080 ──> api-1 | api-2 ──> shared SQLite volume
+#                                                                       ^
+#                                               worker (outbox) ────────┘
+#
+# R17 worker demo:  docker compose stop worker   (UI stays readable; Execute answers 202 and
+# the action waits in the outbox; the "worker stall / queue age" alert fires)
+#                   docker compose start worker  (the queue drains; the alert clears)
 #
 # Demonstrate R17 failover:  docker compose stop api-1   (UI keeps working; nginx
 # routes to api-2, and a replayed action is still applied once via the shared store).
@@ -38,6 +44,7 @@ services:
     container_name: cha-api-1
     environment:
       - INSTANCE=api-1
+      - CHA_WORKER=external
       - CHA_COLLECTOR_URL=http://host.docker.internal:4318
 
   api-2:
@@ -45,7 +52,24 @@ services:
     container_name: cha-api-2
     environment:
       - INSTANCE=api-2
+      - CHA_WORKER=external
       - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+
+  worker:
+    <<: *api
+    container_name: cha-worker
+    command: ["python", "-m", "app.worker"]
+    expose: []
+    environment:
+      - INSTANCE=worker
+      - CHA_WORKER=external
+      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sqlite3,json,sys,datetime as d; r=sqlite3.connect('/app/data/cha_bagan.db').execute(\"select v from kv where k='worker_heartbeat'\").fetchone(); a=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(json.loads(r[0])['at'])).total_seconds() if r else 99; sys.exit(0 if a<15 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
 
   lb:
     image: nginx:1.27-alpine

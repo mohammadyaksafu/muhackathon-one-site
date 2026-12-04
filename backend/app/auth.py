@@ -26,7 +26,7 @@ TOKEN_TTL = 8 * 3600  # seconds
 
 # role -> permissions
 PERMISSIONS = {
-    "admin":  {"read", "approve", "execute", "verify", "close", "seed", "reset", "reject"},
+    "admin":  {"read", "approve", "execute", "verify", "close", "seed", "reset", "reject", "configure"},
     "sre":    {"read", "approve", "execute", "verify", "close", "seed", "reject"},
     "viewer": {"read"},
 }

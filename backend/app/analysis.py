@@ -18,7 +18,16 @@ TIERS = [(1, 60, 14.4), (2, 360, 6.0), (3, 1440, 3.0), (4, 4320, 1.0)]
 OBJECTIVE = 0.999
 
 
+VARIANTS = sorted(p.stem for p in (ADV / "variants").glob("*.json")) if (ADV / "variants").exists() else []
+
+
 def load_adv(scenario: str) -> dict:
+    """Advanced scenario I-Q, or a GitOps/mesh variant ('variant:<name>')."""
+    if scenario.startswith("variant:"):
+        name = scenario.split(":", 1)[1]
+        if name not in VARIANTS:
+            raise FileNotFoundError(scenario)
+        return json.loads((ADV / "variants" / f"{name}.json").read_text(encoding="utf-8"))
     p = ADV / f"scenario-{scenario}.json"
     if not p.exists():
         raise FileNotFoundError(scenario)
@@ -455,18 +464,54 @@ def attribute_advanced(scenario: str, bias=None) -> dict[str, Any]:
 
 
 # ---------------- R11 Remediate as a Git Saga ----------------
+def sync_window_state(ctx: dict, at_iso: str | None) -> dict[str, Any] | None:
+    """Is a declared GitOps sync window active at the decision time?
+    Uses the fixture's explicit flag when present, else evaluates a daily
+    'M H * * *' schedule + duration in the window's timezone."""
+    from datetime import datetime, timedelta
+    try:
+        from zoneinfo import ZoneInfo
+    except Exception:  # pragma: no cover
+        ZoneInfo = None  # type: ignore
+    for w in ctx.get("sync_windows", []) or []:
+        active = w.get("active_at_end")
+        start_s = end_s = None
+        try:
+            minute, hour = (int(x) for x in str(w.get("schedule", "")).split()[:2])
+            dur = str(w.get("duration", "0h"))
+            hours = float(dur[:-1]) if dur.endswith("h") else float(dur[:-1]) / 60 if dur.endswith("m") else 0
+            tz = ZoneInfo(w.get("timezone", "UTC")) if ZoneInfo else None
+            at = datetime.fromisoformat(at_iso) if at_iso else datetime.now(tz)
+            at = at.astimezone(tz) if tz else at
+            start = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if start > at:
+                start -= timedelta(days=1)
+            end = start + timedelta(hours=hours)
+            start_s, end_s = start.isoformat(), end.isoformat()
+            if active is None:
+                active = start <= at < end
+        except Exception:
+            pass
+        return {"controller": w.get("controller"), "kind": w.get("kind"), "schedule": w.get("schedule"),
+                "duration": w.get("duration"), "applications": w.get("applications"),
+                "manual_sync": w.get("manual_sync"), "active": bool(active),
+                "window_start": start_s, "window_end": end_s}
+    return None
+
+
 def remediate_saga(scenario: str) -> dict[str, Any]:
     d = load_adv(scenario)
     ctx = d.get("context", {})
     controllers = ctx.get("controllers", [])
-    sync_window = any("sync" in str(ctx).lower() for _ in [0]) and False  # placeholder flag
-    flux = any(c.get("controller") == "flux" or c.get("type") == "flux" for c in controllers)
+    sw = sync_window_state(ctx, (d.get("window") or {}).get("end"))
+    flux = any(c.get("controller") == "flux" or c.get("type") == "flux" or c.get("name") == "flux" for c in controllers)
+    self_heal = any(c.get("self_heal") for c in controllers)
     steps = [
         {"step": "safety_chain", "compensation": "none (read-only gate)"},
-        {"step": "open_revert_pr", "compensation": "close PR"},
+        {"step": "open_revert_pr", "compensation": "close PR (delete branch)"},
         {"step": "human_approval", "compensation": "withdraw request"},
         {"step": "ci_checks", "compensation": "cancel pipeline"},
-        {"step": "merge", "compensation": "revert the revert commit"},
+        {"step": "merge", "compensation": "revert the revert commit (git revert -m 1)"},
         {"step": "sync_confirmed", "compensation": "re-apply previous revision"},
         {"step": "verify", "compensation": "reopen incident"},
     ]
@@ -474,9 +519,22 @@ def remediate_saga(scenario: str) -> dict[str, Any]:
     if flux:
         hazards.append("Flux-style controller: a silent 10-minute reconcile could regress the fix; add a post-sync verify window")
     hazards.append("revert conflict resolved as a field-level change (not a whole-file revert)")
-    hazards.append("respect the controller sync window; do not apply out-of-band during a sync")
+    if sw and sw["active"] and sw.get("kind") == "deny":
+        hazards.append(f"deny sync window active on {sw['controller']} until {sw.get('window_end') or 'window end'}: "
+                       "a merged PR will NOT sync before then; self-heal is paused, so an out-of-band fix is not "
+                       "fought — merge is held until the window closes so Git stays the source of truth")
+        for st in steps:
+            if st["step"] == "merge":
+                st["held_until"] = sw.get("window_end")
+                st["note"] = "held: deny sync window active"
+    elif self_heal:
+        hazards.append("self-healing controller owns the path: never patch out-of-band; the fix goes through Git only")
+    else:
+        hazards.append("no sync window declared: merge and confirm the controller sync before verifying")
     return {"scenario": scenario, "title": d.get("title"),
-            "saga_steps": steps, "each_step_compensatable": True, "hazards": hazards}
+            "saga_steps": steps, "each_step_compensatable": True, "hazards": hazards,
+            "sync_window": sw, "self_heal": self_heal, "flux": flux,
+            "real_git": "POST /remediate-saga/{scenario}/run replays the git history into a local repo and runs the saga for real"}
 
 
 # ---------------- R12 Verify cause + symptom ----------------
@@ -527,7 +585,8 @@ def verify_cause_symptom(scenario: str, hold_minutes: int = 10) -> dict[str, Any
 
 
 # ---------------- R13 Meta / self-observability ----------------
-def meta_health(incidents: list[dict], worker_ok: bool = True) -> dict[str, Any]:
+def meta_health(incidents: list[dict], worker_ok: bool = True, worker: dict | None = None,
+                telemetry_info: dict | None = None) -> dict[str, Any]:
     open_inc = [i for i in incidents if i.get("status") != "RESOLVED"]
     paging = [i for i in incidents if (i.get("indicator") or {}).get("pages")]
     self_heal = [i for i in incidents if any(not g["passed"] and g["guard"] == "self_heal_ownership"
@@ -536,7 +595,7 @@ def meta_health(incidents: list[dict], worker_ok: bool = True) -> dict[str, Any]
         {"id": "indicator_page_burn", "firing": len(paging) > 0,
          "detail": f"{len(paging)} incident(s) above page burn threshold"},
         {"id": "worker_stall_or_queue_age", "firing": not worker_ok,
-         "detail": "analysis worker healthy" if worker_ok else "worker stalled / queue age exceeded"},
+         "detail": _worker_detail(worker_ok, worker)},
         {"id": "self_heal_controller_revert", "firing": len(self_heal) > 0,
          "detail": f"{len(self_heal)} incident(s) where a self-healing controller owns the target"},
     ]
@@ -546,8 +605,20 @@ def meta_health(incidents: list[dict], worker_ok: bool = True) -> dict[str, Any]
                              "meaning": "if the platform stops emitting, this flips and pages — a monitor that dies with the thing it monitors is not a monitor"},
         "alerts": alerts,
         "open_incidents": len(open_inc),
+        "worker": {k: (worker or {}).get(k) for k in ("mode", "heartbeat_age_seconds", "heartbeat_ok", "queue", "queue_ok")} if worker else None,
+        "self_telemetry": telemetry_info,
         "note": "the platform emits its own traces/metrics/logs and runs its own SLO (R13)",
     }
+
+
+def _worker_detail(ok: bool, w: dict | None) -> str:
+    if not w:
+        return "worker healthy" if ok else "worker stalled / queue age exceeded"
+    q = w.get("queue") or {}
+    hb = w.get("heartbeat_age_seconds")
+    base = (f"mode {w.get('mode')}; heartbeat {'n/a' if hb is None else f'{hb}s ago'}; "
+            f"{q.get('pending', 0)} queued, oldest {q.get('oldest_pending_age_seconds', 0)}s")
+    return ("healthy: " if ok else "STALLED: ") + base
 
 
 # ---------------- R14 Learn / calibration ----------------

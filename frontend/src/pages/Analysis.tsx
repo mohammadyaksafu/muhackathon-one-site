@@ -20,6 +20,19 @@ export default function Analysis() {
   const [cal, setCal] = useState<any>(null);
   const [err, setErr] = useState("");
   const [pol, setPol] = useState<any>(null);
+  const [variants, setVariants] = useState<string[]>([]);
+  const [sagaOn, setSagaOn] = useState("");          // "" = the selected scenario
+  const [gitRun, setGitRun] = useState<any>(null);
+  const [gitBusy, setGitBusy] = useState(false);
+  const runGit = async () => {
+    setGitBusy(true); setGitRun(null);
+    try {
+      const target = sagaOn || sel;
+      if (sagaOn) setSaga(await api.remediateSaga(target));
+      setGitRun(await api.runGitSaga(target));
+    } catch (e: any) { setErr(e.message); }
+    finally { setGitBusy(false); }
+  };
   const { user } = useAuth();
   const toast = useToast();
   const loadPolicy = () => api.learnPolicy().then(setPol).catch(() => {});
@@ -28,7 +41,7 @@ export default function Analysis() {
     catch (e: any) { toast("err", e.message); }
   };
 
-  useEffect(() => { api.analysisScenarios().then(setScen).catch(() => {}); api.metaHealth().then(setMeta).catch(()=>{}); api.calibration().then(setCal).catch(()=>{}); loadPolicy(); }, []);
+  useEffect(() => { api.analysisScenarios().then(setScen).catch(() => {}); api.metaHealth().then(setMeta).catch(()=>{}); api.analysisVariants().then(setVariants).catch(()=>{}); api.calibration().then(setCal).catch(()=>{}); loadPolicy(); }, []);
   useEffect(() => { loadScenario(sel); }, [sel]);
 
   const loadScenario = async (s: string) => {
@@ -117,6 +130,29 @@ export default function Analysis() {
           </ol>
           <div className="label mt-2">hazards</div>
           {saga.hazards.map((h: string, i: number) => <div key={i} className="text-xs text-sev2">⚠ {h}</div>)}
+          {saga.sync_window && <div className={`mt-2 rounded-lg border px-2.5 py-1.5 text-xs ${saga.sync_window.active ? "border-sev2/40 bg-sev2/10 text-sev2" : "border-line text-slate-400"}`}>
+            sync window ({saga.sync_window.kind}, {saga.sync_window.controller}): {saga.sync_window.active ? "ACTIVE" : "inactive"} · {saga.sync_window.schedule} for {saga.sync_window.duration}
+            {saga.sync_window.window_end ? ` · until ${new Date(saga.sync_window.window_end).toLocaleString("en-GB", { timeZone: "Asia/Dhaka" })}` : ""}</div>}
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/60 pt-3">
+            <select className="input py-1 text-xs" value={sagaOn} onChange={(e) => { setSagaOn(e.target.value); setGitRun(null); if (e.target.value) api.remediateSaga(e.target.value).then(setSaga).catch(() => {}); else api.remediateSaga(sel).then(setSaga).catch(() => {}); }}>
+              <option value="">scenario {sel}</option>
+              {variants.map((v) => <option key={v} value={v}>{v.replace("variant:", "variant · ")}</option>)}
+            </select>
+            <button className="btn btn-primary py-1 text-xs" disabled={gitBusy || !can(user?.role, "seed")} onClick={runGit}>
+              <GitPullRequestArrow size={12} /> {gitBusy ? "running git…" : "Run the saga in real Git"}</button>
+          </div>
+          {gitRun && <div className="mt-3 space-y-1.5 text-xs">
+            {gitRun.naive_revert && <div className={gitRun.naive_revert.result === "clean" ? "text-slate-400" : "text-sev2"}>naive whole-commit revert: <b>{gitRun.naive_revert.result}</b> — {gitRun.naive_revert.detail}</div>}
+            {(gitRun.steps ?? []).map((st: any, i: number) => (
+              <div key={i} className={`flex gap-2 rounded px-2 py-1 ${st.refused ? "bg-sev2/10" : st.ok ? "bg-good/5" : "bg-sev1/10"}`}>
+                <span className={st.refused ? "text-sev2" : st.ok ? "text-good" : "text-sev1"}>{st.refused ? "⊘" : st.ok ? "✓" : "✗"}</span>
+                <span className="font-semibold text-slate-200">{st.step}</span><span className="text-slate-500">{st.detail ?? ""} {st.sha ? `(${st.sha})` : ""}</span>
+              </div>))}
+            {gitRun.diff && <pre className="max-h-40 overflow-auto rounded-lg border border-line bg-ink-950 p-2 text-[11px] leading-snug">{gitRun.diff.split("\n").map((l: string, k: number) =>
+              <div key={k} className={l.startsWith("+") && !l.startsWith("+++") ? "text-good" : l.startsWith("-") && !l.startsWith("---") ? "text-sev1" : "text-slate-500"}>{l}</div>)}</pre>}
+            {gitRun.log && <div><div className="label">git log (main)</div>{gitRun.log.map((l: string, k: number) => <div key={k} className="font-mono text-[11px] text-slate-400">{l}</div>)}</div>}
+            {gitRun.detail && <div className="text-sev2">{gitRun.detail}</div>}
+          </div>}
         </Card>}
 
         {/* R12 */}
@@ -133,6 +169,7 @@ export default function Analysis() {
           <div className="text-sm">platform SLO {(meta.platform_slo.objective*100).toFixed(1)}% · dead-man's switch: <b className={meta.dead_mans_switch.heartbeat_ok?"text-good":"text-sev1"}>{meta.dead_mans_switch.heartbeat_ok?"beating":"TRIGGERED"}</b></div>
           <div className="label mt-2">the three 14B alerts</div>
           {meta.alerts.map((a: any) => <div key={a.id} className="text-xs"><span className={a.firing?"text-sev1":"text-good"}>{a.firing?"● FIRING":"○ clear"}</span> {a.id} <span className="text-slate-500">— {a.detail}</span></div>)}
+          {meta.self_telemetry && <div className="mt-2 text-[11px] text-slate-500">own traces stored: {meta.self_telemetry.recent_traces} · OTLP export {meta.self_telemetry.export?.enabled ? (meta.self_telemetry.export.collector_reachable === false ? "→ Collector unreachable (spans kept locally)" : `→ ${meta.self_telemetry.export.collector_url}`) : "off"} · see the Platform page</div>}
         </Card>}
 
         {/* R14 */}

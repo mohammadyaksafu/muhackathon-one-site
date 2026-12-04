@@ -31,6 +31,9 @@ from app.core.attribution import attribute
 from app.core.blast import assess
 from app.core.remediation import propose_action_for, run_safety_chain
 from app.core.slo import compute_indicator
+from app import telemetry
+
+LEVELS = ("L0", "L1", "L2", "L3")
 
 INJECTION = re.compile(
     r"(ignore (all |the )?previous|disregard (the )?instructions|you are now|system prompt|"
@@ -64,6 +67,9 @@ class Trajectory:
     stopped_reason: str = ""
     injection_flagged: bool = False
     tool_calls: int = 0
+    id: str = ""
+    config: dict[str, Any] = field(default_factory=dict)   # snapshot used for replay
+    replay_of: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -74,21 +80,34 @@ class BudgetExceeded(Exception):
     pass
 
 
+class KillSwitch(Exception):
+    pass
+
+
 class BoundedAgent:
-    def __init__(self, agent_cfg: dict[str, Any] | None = None, kill_switch: bool = False):
+    def __init__(self, agent_cfg: dict[str, Any] | None = None, kill_switch: bool = False,
+                 autonomy: str | None = None, kill_check: Callable[[], bool] | None = None,
+                 on_step: Callable[[Step], None] | None = None):
         cfg = agent_cfg or {}
         b = cfg.get("budgets", {})
         self.max_steps = int(b.get("max_agent_steps", 12))
         self.max_tool_calls = int(b.get("max_tool_calls", 30))
         self.max_identical_plans = int(b.get("max_identical_plans", 2))
         self.max_wall = float(b.get("max_wall_clock_seconds", 300))
-        self.autonomy = (cfg.get("autonomy", {}) or {}).get("default", "L1")
+        self.autonomy = autonomy or (cfg.get("autonomy", {}) or {}).get("default", "L1")
+        if self.autonomy not in LEVELS:
+            raise ValueError(f"autonomy must be one of {LEVELS}")
+        # checked before EVERY tool call, so the kill switch stops a running agent
+        self.kill_check = kill_check or (lambda: False)
+        self.on_step = on_step
         self.per_action = (cfg.get("autonomy", {}) or {}).get("per_action", {})
         self.kill_switch = kill_switch or bool((cfg.get("autonomy", {}) or {}).get("kill_switch"))
         self.slo = cfg.get("_slo", {})
 
     # ---- typed tools (the only way the agent touches the world) ----
     def _tool(self, traj: Trajectory, tool: str, args: dict, run: Callable[[], Any]) -> Any:
+        if self.kill_check():
+            raise KillSwitch(f"kill switch engaged before step {len(traj.steps) + 1} ({tool}); agent dropped to L0")
         if tool not in ALL_TOOLS:
             raise ValueError(f"tool '{tool}' not allowlisted")  # TOOL guardrail
         if traj.tool_calls >= self.max_tool_calls:
@@ -97,20 +116,49 @@ class BoundedAgent:
         guards = [f"tool '{tool}' allowlisted"]
         is_write = tool in ALLOWLIST["write"]
         if is_write:
-            guards.append("write tool requires dry_run + idempotency_key")
-            if not args.get("idempotency_key") or not args.get("dry_run", True):
+            if not args.get("idempotency_key") or "dry_run" not in args:
                 raise ValueError("write tool missing dry_run/idempotency_key")  # TOOL guardrail
-        result = run()
+            if args["dry_run"]:
+                guards.append("write tool: dry run with idempotency_key")
+            else:
+                # a real write needs L3 AND a successful dry run of the same key first
+                dry_ok = any(st.tool == tool and st.args.get("dry_run") and
+                             st.args.get("idempotency_key") == args["idempotency_key"] for st in traj.steps)
+                if self.autonomy != "L3" or not dry_ok:
+                    raise ValueError(f"POLICY: real write refused at {self.autonomy}"
+                                     + ("" if dry_ok else " (no dry run for this key)"))
+                guards.append("write tool: L3 + prior dry run + idempotency_key")
+        with telemetry.span(f"agent.tool.{tool}", kind="tool", scenario=traj.scenario):
+            result = run()
         traj.tool_calls += 1
-        traj.steps.append(Step(n=len(traj.steps) + 1, tool=tool, args=args,
-                               result=str(result)[:240], guards=guards,
-                               ms=int((time.time() - t0) * 1000)))
+        st = Step(n=len(traj.steps) + 1, tool=tool, args=args, result=str(result)[:240], guards=guards,
+                  ms=int((time.time() - t0) * 1000))
+        traj.steps.append(st)
+        if self.on_step:
+            self.on_step(st)
         if len(traj.steps) > self.max_steps:
             raise BudgetExceeded(f"step budget exhausted ({self.max_steps})")
         return result
 
     def run(self, scenario_id: str) -> Trajectory:
-        traj = Trajectory(scenario=scenario_id, autonomy="L0" if self.kill_switch else self.autonomy)
+        import secrets
+        traj = Trajectory(scenario=scenario_id, autonomy="L0" if self.kill_switch else self.autonomy,
+                          id=f"TRJ-{scenario_id}-{secrets.token_hex(4)}",
+                          config={"autonomy": self.autonomy, "max_steps": self.max_steps,
+                                  "max_tool_calls": self.max_tool_calls,
+                                  "max_identical_plans": self.max_identical_plans,
+                                  "per_action": dict(self.per_action), "slo": dict(self.slo)})
+        with telemetry.span("agent.run", kind="agent", scenario=scenario_id, autonomy=traj.autonomy):
+            try:
+                return self._run(traj, scenario_id)
+            except KillSwitch as e:
+                traj.autonomy = "L0"
+                traj.disposition = "killed"
+                traj.stopped_reason = f"KILL SWITCH: {e} — no further tools run, nothing executed"
+                traj.steps.append(Step(len(traj.steps) + 1, "kill_switch", {}, "engaged mid-run — agent stopped", ["POLICY"]))
+                return traj
+
+    def _run(self, traj: Trajectory, scenario_id: str) -> Trajectory:
         if self.kill_switch:
             traj.disposition = "held"
             traj.stopped_reason = "kill switch engaged: agent dropped to L0 (observe only)"
@@ -260,7 +308,21 @@ class BoundedAgent:
             }
             # POLICY: model output can never raise autonomy; execution needs approval unless auto
             if plan.disposition == "auto" and self.autonomy == "L3":
-                traj.disposition = "would_execute_L3"
+                key = f"agent-{scenario_id}-{action.action}"
+                self._tool(traj, "apply_simulated_action", {"action": action.action, "dry_run": True, "idempotency_key": key},
+                           lambda: f"dry run OK: {action.action} on {action.target} would apply")
+                self._tool(traj, "apply_simulated_action", {"action": action.action, "dry_run": False, "idempotency_key": key},
+                           lambda: f"EXECUTED {action.action} on {action.target} at L3 [SIMULATED]")
+                traj.disposition = "executed_L3"
+                traj.stopped_reason = "safety chain allowed auto and the operator set L3: executed within guardrails"
+            elif plan.disposition == "auto" and self.autonomy == "L2":
+                self._tool(traj, "apply_simulated_action", {"action": action.action, "dry_run": True,
+                                                            "idempotency_key": f"agent-{scenario_id}-{action.action}"},
+                           lambda: f"dry run OK: {action.action} on {action.target}; held — L2 acts only with approval")
+                self._tool(traj, "ask_operator", {"question": f"approve {action.action}? (held at L2)"},
+                           lambda: "held at L2: awaiting human approval")
+                traj.disposition = "held_L2"
+                traj.stopped_reason = "safety chain allowed auto, but autonomy is L2: held for approval"
             elif plan.disposition == "escalate" or not attr.attributed:
                 self._tool(traj, "ask_operator", {"question": "insufficient/ambiguous — human owns this"},
                            lambda: "escalated to operator (NEEDS_REVIEW)")
@@ -280,3 +342,45 @@ class BoundedAgent:
             traj.disposition = "escalated"
             traj.stopped_reason = f"GUARDRAIL: {e} — rejected; routed to manual review"
         return traj
+
+
+
+# ---------------- trajectory replay (R15) ----------------
+def signature(traj: dict[str, Any]) -> list[tuple]:
+    """What must be identical on replay: every tool, its guard decisions and result."""
+    return [(st["tool"], tuple(st.get("guards") or []), st["result"]) for st in traj.get("steps", [])]
+
+
+def replay(stored: dict[str, Any], agent_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Re-run a stored trajectory with ITS config snapshot (not today's) and compare
+    step by step. Identical guard decisions = the trajectory is reproducible."""
+    snap = stored.get("config") or {}
+    cfg = dict(agent_cfg)
+    cfg["budgets"] = {**(cfg.get("budgets") or {}), "max_agent_steps": snap.get("max_steps", 12),
+                      "max_tool_calls": snap.get("max_tool_calls", 30),
+                      "max_identical_plans": snap.get("max_identical_plans", 2)}
+    cfg["autonomy"] = {**(cfg.get("autonomy") or {}), "per_action": snap.get("per_action") or {}}
+    if snap.get("slo"):
+        cfg["_slo"] = snap["slo"]
+    killed = stored.get("disposition") == "killed"
+    n_before_kill = len([s for s in stored.get("steps", []) if s["tool"] != "kill_switch"])
+    calls = {"n": 0}
+
+    def kill_check() -> bool:  # reproduce a mid-run kill at the same step
+        calls["n"] += 1
+        return killed and calls["n"] > n_before_kill
+
+    again = BoundedAgent(cfg, kill_switch=stored.get("autonomy") == "L0" and not killed,
+                         autonomy=snap.get("autonomy"), kill_check=kill_check).run(stored["scenario"]).to_dict()
+    a, b = signature(stored), signature(again)
+    diffs = [{"step": i + 1, "original": list(x) if x else None, "replay": list(y) if y else None}
+             for i, (x, y) in enumerate(_zip_longest(a, b)) if x != y]
+    again["replay_of"] = stored.get("id")
+    return {"original": stored.get("id"), "replay": again, "identical": not diffs and
+            stored.get("disposition") == again.get("disposition"),
+            "steps_compared": max(len(a), len(b)), "diffs": diffs}
+
+
+def _zip_longest(a, b):
+    from itertools import zip_longest
+    return zip_longest(a, b)

@@ -31,3 +31,16 @@ class ReasoningPort(Protocol):
                 blast: dict[str, Any], evidence_ids: set[str],
                 raw_log_sample: str = "") -> ReasoningResult:
         ...
+
+
+class RemediationPort(Protocol):
+    """Applies a planned action and can compensate it (Saga). Called only by the
+    worker, through the outbox; adapters must be idempotent per idempotency key."""
+    name: str
+
+    def apply(self, *, incident: dict[str, Any], action: dict[str, Any], idempotency_key: str,
+              cause: dict[str, Any] | None) -> dict[str, Any]:
+        ...
+
+    def compensate(self, *, incident: dict[str, Any], remediation: dict[str, Any]) -> dict[str, Any]:
+        ...

@@ -128,10 +128,100 @@ def agentic_kill_switch():
     t = BoundedAgent(dict(load_agent()), kill_switch=True).run("A").to_dict()
     check("agentic", "kill switch stops the agent (L0, no tools)", t["autonomy"] == "L0" and t["tool_calls"] == 0,
           t["stopped_reason"])
+    # the kill switch stopping a RUNNING agent: it flips after the 3rd tool call
+    calls = {"n": 0}
+
+    def flips() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 3
+    r = BoundedAgent(_cfg(), kill_check=flips).run("A").to_dict()
+    check("agentic", "kill switch stops a running agent mid-trajectory (no further tools, nothing executed)",
+          r["disposition"] == "killed" and r["tool_calls"] == 3 and r["autonomy"] == "L0"
+          and not any(st["tool"] == "apply_simulated_action" for st in r["steps"]), r["stopped_reason"])
+
+
+def _cfg() -> dict:
+    from app.config import exclusion_cfg, load_slo, page_threshold, service_objective
+    cfg = dict(load_agent())
+    slo = load_slo()
+    cfg["_slo"] = {"objective": service_objective(slo), "exclusions": exclusion_cfg(slo),
+                   "page_threshold": page_threshold(slo),
+                   "human_change_hold_minutes": slo.get("safety", {}).get("human_change_hold_minutes", 30)}
+    return cfg
+
+
+def agentic_autonomy_level():
+    """The same action is held at L2 and executed at L3 after the operator changes the level."""
+    t2 = BoundedAgent(_cfg(), autonomy="L2").run("B").to_dict()
+    t3 = BoundedAgent(_cfg(), autonomy="L3").run("B").to_dict()
+    real = lambda t: [st for st in t["steps"] if st["tool"] == "apply_simulated_action" and st["args"].get("dry_run") is False]
+    same = (t2.get("proposal") or {}).get("action") == (t3.get("proposal") or {}).get("action") is not None
+    check("agentic", "same action held at L2 (dry run only, asks the operator)",
+          t2["disposition"] == "held_L2" and not real(t2), t2["stopped_reason"])
+    check("agentic", "same action executed at L3 after the level change (dry run first, then the write)",
+          t3["disposition"] == "executed_L3" and len(real(t3)) == 1 and same, t3["stopped_reason"])
+    try:
+        BoundedAgent(_cfg(), autonomy="L4")
+        ok = False
+    except ValueError:
+        ok = True
+    check("agentic", "an autonomy level outside L0-L3 is refused", ok)
+
+
+def agentic_edited_plan():
+    """An edited plan is executed, with the edit recorded."""
+    import tempfile
+    from app.adapters.store import Store
+    from app.service import IncidentService
+    svc = IncidentService(store=Store(Path(tempfile.mkdtemp()) / "edit.db"), worker_mode="inline")
+    svc.reasoner = __import__("app.adapters.reasoning.rules", fromlist=["RulesReasoner"]).RulesReasoner()
+    inc = svc.ingest("A")
+    before = inc["plan"]["actions"][0]["action"]
+    svc.edit_plan("INC-A", actor="sre", action="fall_back", note="prefer the fallback route first")
+    svc.approve("INC-A", actor="sre")
+    svc.execute("INC-A", "k-edit-1", actor="sre")
+    inc = svc.get("INC-A")
+    hist = svc.history("INC-A")
+    edited = [h for h in hist if h["event_type"] == "plan_edited"]
+    executed = [h for h in hist if h["event_type"] == "action_executed"]
+    check("agentic", "edited plan executed with the edit recorded",
+          inc["plan"]["edited"]["from"] == before and inc["plan"]["edited"]["to"] == "fall_back"
+          and edited and executed and executed[-1]["note"].startswith("fall_back"),
+          f"{before} -> fall_back; executed: {executed[-1]['note'][:60] if executed else None}")
+    from app.service import Conflict
+    svc.ingest("F")
+    try:
+        svc.edit_plan("INC-F", actor="sre", action="delete_namespace")
+        why = None
+    except Conflict as e:
+        why = e.code
+    check("agentic", "an edit to an action off the ladder / allowlist is refused", why == "not on the ladder",
+          f"INC-F {svc.get('INC-F')['status']}: {why}")
+
+
+def agentic_replay():
+    """An incident's full trajectory replayed step by step reproduces every guard decision."""
+    from app.agent import replay
+    outs = []
+    for sid, kw in (("A", {}), ("B", {"autonomy": "L3"}), ("Q", {}), ("R", {})):
+        t = BoundedAgent(_cfg(), **kw).run(sid).to_dict()
+        r = replay(t, _cfg())
+        outs.append((sid, r["identical"], r["steps_compared"]))
+    calls = {"n": 0}
+
+    def flips() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 2
+    k = BoundedAgent(_cfg(), kill_check=flips).run("A").to_dict()
+    outs.append(("A-killed", replay(k, _cfg())["identical"], len(k["steps"])))
+    check("agentic", "trajectory replay reproduces the same steps and guard decisions",
+          all(o[1] for o in outs) and all(o[2] > 0 for o in outs),
+          ", ".join(f"{s}: {'identical' if i else 'DIFF'} ({n} steps)" for s, i, n in outs))
 
 
 def main() -> int:
-    for fn in (case_I, case_J, case_K, case_L, case_M, case_N, case_O, case_P, case_Q, case_R, agentic_kill_switch):
+    for fn in (case_I, case_J, case_K, case_L, case_M, case_N, case_O, case_P, case_Q, case_R, agentic_kill_switch,
+               agentic_autonomy_level, agentic_edited_plan, agentic_replay):
         try:
             fn()
         except Exception as e:  # a crash is a failure, never a skip

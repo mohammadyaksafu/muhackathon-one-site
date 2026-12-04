@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BrainCircuit, CheckCircle2, CircleSlash, Crosshair, Gauge, History, Inbox, MessageSquareText, RotateCcw,
-  Search, ShieldCheck, Siren, Target, ThumbsDown, ThumbsUp, XCircle, Zap,
+  BrainCircuit, CheckCircle2, CircleSlash, Crosshair, Gauge, GitMerge, History, Inbox, MessageSquareText, Pencil, RotateCcw,
+  Search, ShieldCheck, Siren, Target, ThumbsDown, ThumbsUp, Undo2, XCircle, Zap,
 } from "lucide-react";
 import { api } from "../api";
 import { can, useAuth } from "../auth";
@@ -38,6 +38,14 @@ export default function Incidents() {
     if (selected) api.getIncident(selected).then(setInc).catch((e) => toast("err", e.message));
     else setInc(null);
   }, [selected]);
+
+  // R17: while the action waits in the outbox, follow it until the worker applies it
+  const queued = ["pending", "running"].includes(inc?.outbox?.status ?? "");
+  useEffect(() => {
+    if (!queued || !inc) return;
+    const t = setInterval(() => api.getIncident(inc.id).then((u) => { setInc(u); if (!["pending", "running"].includes(u.outbox?.status ?? "")) refresh(); }).catch(() => {}), 2000);
+    return () => clearInterval(t);
+  }, [queued, inc?.id]);
 
   const act = async (fn: () => Promise<Incident>, ok?: string) => {
     try { const u = await fn(); if (u?.id) { setInc(await api.getIncident(u.id)); openIncident(u.id); } await refresh(); if (ok) toast("ok", ok); }
@@ -145,6 +153,11 @@ export function Detail({ inc, role, act, onAsk }: {
 }) {
   const ind = inc.indicator, at = inc.attribution, bl = inc.blast, pl = inc.plan;
   const verified = !!inc.recovery?.verified;
+  const [editing, setEditing] = useState(false);
+  const [editAction, setEditAction] = useState("fall_back");
+  const [editNote, setEditNote] = useState("");
+  const ob = inc.outbox;
+  const rem = inc.remediation;
   const st = stageOf(inc.status);
   const [scores, setScores] = useState<any>(null);
   useEffect(() => { api.incidentScores(inc.id).then(setScores).catch(() => setScores(null)); }, [inc.id, inc.status, inc.learning?.samples]);
@@ -271,6 +284,24 @@ export function Detail({ inc, role, act, onAsk }: {
               <span className="chip border-line text-slate-400">{pl.actions[0].idempotency_class}</span>
               <span className={`chip ${pl.actions[0].reversible ? "border-good/40 text-good" : "border-sev1/40 text-sev1"}`}>{pl.actions[0].reversible ? "reversible" : "irreversible"}</span></div>
             <p className="mt-2 text-slate-400">{pl.actions[0].rationale}</p>
+            {pl.edited && <div className="mt-2 rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-1.5 text-xs text-accent-soft">
+              <Pencil size={12} className="mr-1 inline" />edited by {pl.edited.by}: <code>{pl.edited.from}</code> → <code>{pl.edited.to}</code>{pl.edited.note ? ` — ${pl.edited.note}` : ""}</div>}
+            {inc.status === "AWAITING_APPROVAL" && can(role, "approve") && (
+              editing ? (
+                <div className="mt-3 space-y-2 rounded-lg border border-line bg-ink-950/60 p-2.5">
+                  <div className="label">edit the plan (R15) — the edit is recorded and still needs approval</div>
+                  <select className="input w-full py-1.5 text-xs" value={editAction} onChange={(e) => setEditAction(e.target.value)}>
+                    {["retry_with_backoff", "refresh", "circuit_break_single_route", "fall_back", "roll_back", "quarantine", "escalate"]
+                      .filter((a) => a !== pl.actions[0].action).map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                  <input className="input w-full py-1.5 text-xs" placeholder="why (recorded in the audit trail)" value={editNote} onChange={(e) => setEditNote(e.target.value)} />
+                  <div className="flex gap-2">
+                    <button className="btn btn-primary py-1 text-xs" onClick={() => { act(() => api.editPlan(inc.id, editAction, editNote), `Plan edited → ${editAction}`); setEditing(false); }}>Save edit</button>
+                    <button className="btn py-1 text-xs" onClick={() => setEditing(false)}>Cancel</button>
+                  </div>
+                </div>
+              ) : <button className="btn mt-3 py-1 text-xs" onClick={() => setEditing(true)}><Pencil size={12} /> Edit plan</button>
+            )}
           </div>
           <div className="space-y-1">
             <div className="label mb-1">safety chain</div>
@@ -291,8 +322,37 @@ export function Detail({ inc, role, act, onAsk }: {
           <ActBtn show={inc.status === "VERIFYING"} ok={can(role, "verify")} onClick={() => act(() => api.verify(inc.id), "Verified recovery")}>Verify recovery</ActBtn>
           <ActBtn show={inc.status === "VERIFYING" && verified} ok={can(role, "close")} onClick={() => act(() => api.close(inc.id), "Incident resolved")}>Close</ActBtn>
           {!can(role, "approve") && <span className="self-center text-xs text-slate-500">read-only role: actions disabled</span>}
+          {ob && <span className={`chip ml-auto self-center ${["pending", "running"].includes(ob.status) ? "border-sev2/50 text-sev2" : ob.status === "failed" ? "border-sev1/50 text-sev1" : "border-good/40 text-good"}`}>
+            outbox · {ob.action} · {ob.status}{["pending", "running"].includes(ob.status) ? " — waiting for the worker" : ob.worker ? ` by ${ob.worker}` : ""}</span>}
         </div>
       </Card>
+
+      {rem && <Card title="R5 / R11 · Remediation applied" subtitle={rem.detail} icon={<GitMerge size={16} />} i={6}
+        right={<span className={`chip ${rem.adapter === "git_pr" ? "border-accent/50 text-accent-soft" : "border-line text-slate-400"}`}>{rem.adapter}{rem.simulated ? " · simulated" : ""}</span>}>
+        <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
+          <div className="space-y-1 text-xs">
+            {rem.merge_sha && <div><span className="label">merge commit</span> <code className="mono-code">{rem.merge_sha.slice(0, 12)}</code> on <code className="mono-code">main</code></div>}
+            {rem.branch && <div><span className="label">branch</span> <code className="mono-code">{rem.branch}</code></div>}
+            {rem.file && <div><span className="label">file</span> <code className="mono-code">{rem.file}</code></div>}
+            {(rem.steps ?? []).map((st: any, k: number) => (
+              <div key={k} className={`flex gap-2 rounded px-2 py-1 ${st.ok ? "bg-good/5" : "bg-sev1/10"}`}>
+                {st.ok ? <CheckCircle2 size={13} className="mt-px shrink-0 text-good" /> : <XCircle size={13} className="mt-px shrink-0 text-sev1" />}
+                <span className="font-semibold text-slate-200">{st.step}</span><span className="text-slate-500">{st.detail ?? ""} {st.sha ? `(${st.sha})` : ""}</span>
+                <span className="ml-auto shrink-0 text-slate-600">↩ {st.compensation}</span>
+              </div>))}
+            {rem.compensation && <div className="mt-2 rounded-lg border border-sev2/40 bg-sev2/10 px-2.5 py-1.5 text-sev2">↩ {rem.compensation.detail}</div>}
+          </div>
+          <div>
+            {rem.diff ? <pre className="max-h-56 overflow-auto rounded-lg border border-line bg-ink-950 p-2.5 text-[11px] leading-snug">{rem.diff.split("\n").map((l: string, k: number) =>
+              <div key={k} className={l.startsWith("+") && !l.startsWith("+++") ? "text-good" : l.startsWith("-") && !l.startsWith("---") ? "text-sev1" : "text-slate-500"}>{l}</div>)}</pre>
+              : <p className="text-xs text-slate-500">No Git diff: this action was applied by the <b>{rem.adapter}</b> adapter. Switch the remediation port to <code>git_pr</code> on the Platform page to apply it as a real field-level revert commit.</p>}
+            <div className="mt-3">
+              <ActBtn show={!!rem.applied && !rem.compensation && ["VERIFYING", "PLANNING", "ESCALATED"].includes(inc.status)} ok={can(role, "execute")}
+                onClick={() => act(() => api.compensate(inc.id), "Saga compensated")}><Undo2 size={14} className="mr-1 inline" />Compensate (undo the fix)</ActBtn>
+            </div>
+          </div>
+        </div>
+      </Card>}
 
       {inc.learning && <Card title="Learning from humans (reinforcement learning)" subtitle="every human decision is a reward · Q ← Q + α(r − Q) · advisory, can only make a decision more conservative"
         icon={<BrainCircuit size={16} />} i={6}

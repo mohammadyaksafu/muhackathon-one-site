@@ -12,9 +12,9 @@ from typing import Any
 from app.core.ports import ReasoningPort
 
 
-def get_reasoner(agent_cfg: dict[str, Any] | None = None) -> ReasoningPort:
+def get_reasoner(agent_cfg: dict[str, Any] | None = None, force: str | None = None) -> ReasoningPort:
     cfg = (agent_cfg or {}).get("reasoning", {}) if agent_cfg else {}
-    choice = os.environ.get("CHA_REASONING") or cfg.get("adapter", "rules")
+    choice = force or os.environ.get("CHA_REASONING") or cfg.get("adapter", "rules")
 
     if choice == "llm":
         from .llm import LLMReasoner

@@ -64,7 +64,19 @@ class LLMReasoner:
 
     def complete(self, system: str, messages: list[dict[str, str]], max_tokens: int = 400,
                  json_mode: bool = False) -> str:
-        """One chat completion against the configured provider (used by narrate and chat)."""
+        """One chat completion against the configured provider (used by narrate and chat).
+        Each call is a span and is counted (R13: cha_llm_calls_total / cha_llm_failures_total)."""
+        from app import telemetry
+        with telemetry.span("llm.complete", kind="llm", provider=self.provider, model=self.model):
+            telemetry.inc("cha_llm_calls_total", provider=self.provider)
+            try:
+                return self._complete_raw(system, messages, max_tokens, json_mode)
+            except Exception:
+                telemetry.inc("cha_llm_failures_total", provider=self.provider)
+                raise
+
+    def _complete_raw(self, system: str, messages: list[dict[str, str]], max_tokens: int,
+                      json_mode: bool) -> str:
         if self.provider == "openai":
             kw: dict[str, Any] = {}
             if json_mode:

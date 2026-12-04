@@ -38,7 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export const can = (role: string | undefined, perm: string): boolean => {
   const map: Record<string, string[]> = {
-    admin: ["read", "approve", "execute", "verify", "close", "seed", "reset", "reject"],
+    admin: ["read", "approve", "execute", "verify", "close", "seed", "reset", "reject", "configure"],
     sre: ["read", "approve", "execute", "verify", "close", "seed", "reject"],
     viewer: ["read"],
   };

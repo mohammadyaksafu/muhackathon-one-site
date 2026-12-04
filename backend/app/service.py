@@ -6,27 +6,32 @@ through the state machine. Execution against the mesh is simulated and labelled.
 """
 from __future__ import annotations
 
+import os
+import sqlite3
+import time
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.adapters.fixtures import Scenario, load_scenario
-from app.adapters.reasoning import get_reasoner
+from app.adapters.registry import AdapterRegistry
 from app.adapters.store import Store
+from app import telemetry
 from app.config import exclusion_cfg, load_agent, load_slo, page_threshold, service_objective
 from app.core import lifecycle
 from app.core.attribution import attribute
 from app.core.blast import assess
-from app.core.remediation import propose_action_for, run_safety_chain
+from app.core.remediation import LADDER, propose_action_for, run_safety_chain
 from app.core.slo import compute_indicator
-from app.core.models import GuardDecision
+from app.core.models import GuardDecision, ProposedAction
 from app.learning import Learner, context_key
 from app.ml import classifier as ml_classifier, intent as ml_intent
 from app.ml.verify import core_to_class
 
 
 class IncidentService:
-    def __init__(self, store: Optional[Store] = None, slo: Optional[dict] = None):
+    def __init__(self, store: Optional[Store] = None, slo: Optional[dict] = None,
+                 worker_mode: Optional[str] = None):
         self.store = store or Store()
         self.slo = slo or load_slo()
         self.safety = self.slo.get("safety", {})
@@ -34,21 +39,43 @@ class IncidentService:
             self.agent_cfg = load_agent()
         except Exception:
             self.agent_cfg = {}
-        self.reasoner = get_reasoner(self.agent_cfg)
+        # Swap-live ports: the selection lives in the shared store (app/adapters/registry.py)
+        self.adapters = AdapterRegistry(self.store, self.agent_cfg)
+        self._reasoner_override = None
         self.learner = Learner(self.store, (self.agent_cfg or {}).get("learning"))
+        # R17: 'inline' applies the outbox row in the request (dev, scripts);
+        # 'external' leaves it to the separate worker process (python -m app.worker)
+        self.worker_mode = worker_mode or os.environ.get("CHA_WORKER", "inline")
+        self.worker_cfg = {"poll_seconds": 0.5, "lease_seconds": 20, "stall_seconds": 15,
+                           "queue_age_alert_seconds": 30, "max_attempts": 3, "request_wait_seconds": 6,
+                           **((self.agent_cfg or {}).get("worker") or {})}
+
+    @property
+    def reasoner(self):
+        return self._reasoner_override or self.adapters.reasoner()
+
+    @reasoner.setter
+    def reasoner(self, value) -> None:  # tests pin an adapter
+        self._reasoner_override = value
 
     # ---------- ingest / analyse ----------
     def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
-        sc = load_scenario(scenario_id)
+        with telemetry.span("pipeline.ingest", kind="pipeline", scenario=scenario_id):
+            return self._ingest(scenario_id, service)
+
+    def _ingest(self, scenario_id: str, service: str) -> dict[str, Any]:
+        with telemetry.span("collect.load_fixture", scenario=scenario_id):
+            sc = load_scenario(scenario_id)
         iid = f"INC-{scenario_id}"
         obj = service_objective(self.slo, service)
 
-        ind = compute_indicator(
-            sc.requests, service=service, objective=obj,
-            exclusion_cfg=exclusion_cfg(self.slo), page_threshold=page_threshold(self.slo),
-            edge_services=sc.edge_services,
-            window_note="5-minute fixture: no long window (errata #5); point burn shown",
-        )
+        with telemetry.span("observe.indicator"):
+            ind = compute_indicator(
+                sc.requests, service=service, objective=obj,
+                exclusion_cfg=exclusion_cfg(self.slo), page_threshold=page_threshold(self.slo),
+                edge_services=sc.edge_services,
+                window_note="5-minute fixture: no long window (errata #5); point burn shown",
+            )
         self._event(iid, "incident_detected", note=f"anomaly in {scenario_id}: {sc.title}")
         self._event(iid, "indicator_computed",
                     note=f"user-visible {ind.user_error_rate:.3%}, burn {ind.burn_rate}x, pages={ind.pages}")
@@ -58,11 +85,13 @@ class IncidentService:
         replicas = next((int(m["value"]) for m in sc.metric_series
                          if m["name"] == "kube_deployment_status_replicas_ready"
                          and m["labels"].get("deployment") == dest), None)
-        attr = attribute(
-            indicator_pages=ind.pages, metric_series=sc.metric_series, log_lines=sc.log_lines,
-            trace_spans=sc.trace_spans, config_revisions=[asdict_rev(c) for c in sc.config_revisions],
-            window=sc.window, replicas_ready=replicas,
-        )
+        with telemetry.span("attribute.rules") as _sp:
+            attr = attribute(
+                indicator_pages=ind.pages, metric_series=sc.metric_series, log_lines=sc.log_lines,
+                trace_spans=sc.trace_spans, config_revisions=[asdict_rev(c) for c in sc.config_revisions],
+                window=sc.window, replicas_ready=replicas,
+            )
+            _sp["attrs"]["attributed"] = attr.attributed
         if attr.attributed:
             self._event(iid, "cause_attributed", note=(
                 f"{attr.object_kind}/{attr.object_name} {attr.field} "
@@ -77,10 +106,11 @@ class IncidentService:
         evidence_ids = {e.ref for e in attr.evidence}
         raw_log = next((str(l.get("message", "")) for l in sc.log_lines
                         if l.get("level") in ("warn", "error")), "")
-        reasoning = self.reasoner.narrate(
-            attribution=asdict(attr), indicator=asdict(ind), blast=asdict(blast),
-            evidence_ids=evidence_ids, raw_log_sample=raw_log,
-        )
+        with telemetry.span("reason.narrate", adapter=getattr(self.reasoner, "name", "?")):
+            reasoning = self.reasoner.narrate(
+                attribution=asdict(attr), indicator=asdict(ind), blast=asdict(blast),
+                evidence_ids=evidence_ids, raw_log_sample=raw_log,
+            )
         if reasoning.injection_flagged:
             self._event(iid, "action_refused",
                         note="prompt-injection attempt in untrusted input flagged and ignored (R16)")
@@ -89,18 +119,19 @@ class IncidentService:
         cause = next((c for c in sc.config_revisions if c.commit_sha == attr.change_event), None) \
             if attr.attributed else None
         decision_time = datetime.fromisoformat(sc.context.get("decision_time", sc.window["end"]))
-        plan = run_safety_chain(
-            action=action, attribution=attr, decision_time=decision_time,
-            controllers=sc.controllers,
-            cause_repository=cause.repository if cause else None,
-            cause_path=cause.path if cause else None,
-            emergency_flag=cause.is_emergency if cause else False,
-            cause_message=cause.message if cause else "",
-            cause_author=cause.author if cause else None,
-            human_hold_minutes=self.safety.get("human_change_hold_minutes", 30),
-            emergency_pattern=self.safety.get("emergency_pattern", "^EMERGENCY-"),
-            autonomy_for_action=self._autonomy(action.action),
-        )
+        with telemetry.span("decide.safety_chain"):
+            plan = run_safety_chain(
+                action=action, attribution=attr, decision_time=decision_time,
+                controllers=sc.controllers,
+                cause_repository=cause.repository if cause else None,
+                cause_path=cause.path if cause else None,
+                emergency_flag=cause.is_emergency if cause else False,
+                cause_message=cause.message if cause else "",
+                cause_author=cause.author if cause else None,
+                human_hold_minutes=self.safety.get("human_change_hold_minutes", 30),
+                emergency_pattern=self.safety.get("emergency_pattern", "^EMERGENCY-"),
+                autonomy_for_action=self._autonomy(action.action),
+            )
         # Reinforcement learning from human triggers: advisory, conservative-only (app/learning.py)
         ctx = context_key(asdict(attr), blast.severity)
         advice = self.learner.advise(ctx, action.action, attr.attributed, plan.disposition)
@@ -112,7 +143,8 @@ class IncidentService:
             plan = replace(plan, guard_trail=[*plan.guard_trail,
                            GuardDecision("learned_human_preference", True, advice["note"])])
         # AI proposes, rules verify (docs/best-solution-ml.md)
-        ai = self._ai_at_work(iid, sc, attr, cause, decision_time)
+        with telemetry.span("ai.at_work"):
+            ai = self._ai_at_work(iid, sc, attr, cause, decision_time)
         m3 = ai.get("m3")
         if m3 and ml_intent.caution(m3) and plan.disposition == "auto":
             why = f"change intent read as {m3['intent']} ({m3['source']}): {m3['rationale']}; ask a human before reverting"
@@ -148,6 +180,9 @@ class IncidentService:
             "simulated_recovered": False,
             "learning": advice,
             "ai_at_work": ai,
+            "cause": ({"commit_sha": cause.commit_sha, "repository": cause.repository, "path": cause.path,
+                       "message": cause.message, "author": cause.author} if cause else None),
+            "outbox": None, "remediation": None,
         }
         self.store.put_incident(incident)
         return incident
@@ -170,23 +205,181 @@ class IncidentService:
         return self._learn(inc, "reject", actor, reason)
 
     def execute(self, iid: str, idempotency_key: str, actor: str = "operator") -> dict[str, Any]:
+        """R17 Transactional Outbox: the request only records the intent (incident
+        doc + outbox row + history, one transaction). The worker applies it through
+        the Remediation port. A replayed key never re-applies the side effect."""
         inc = self._require(iid)
         # idempotency BEFORE state precondition (Section 12 validation order)
-        seen = self.store.seen_key(idempotency_key)
-        if seen:
+        if self.store.seen_key(idempotency_key) or self.store.outbox_by_key(idempotency_key):
             self._event(iid, "action_replayed", actor=actor,
                         note=f"replay of {idempotency_key}; original outcome returned, side effect not reapplied")
             return self._require(iid)
         if inc["status"] != "EXECUTING":
             raise Conflict("invalid transition", f"incident is {inc['status']}, not EXECUTING")
+        if (inc.get("outbox") or {}).get("status") in ("pending", "running"):
+            raise Conflict("already queued", f"{inc['outbox']['key']} is already {inc['outbox']['status']} in the outbox")
         action = inc["plan"]["actions"][0]
-        # simulated cluster: applying the rollback restores the previous value
-        inc["simulated_recovered"] = action["action"] == "roll_back"
-        inc["status"] = "VERIFYING"
+        inc["outbox"] = {"key": idempotency_key, "kind": "apply", "status": "pending", "action": action["action"],
+                         "queued_at": _now(), "queued_by": actor}
+        edited = (inc["plan"].get("edited") or {})
+        try:
+            row = self.store.enqueue_action(
+                inc, action=action["action"], idempotency_key=idempotency_key,
+                payload={"kind": "apply", "action": action, "actor": actor},
+                event=("action_queued", actor,
+                       f"{action['action']} on {action.get('target')} queued in the outbox (key {idempotency_key})"
+                       + (f"; operator-edited plan (was {edited.get('from')})" if edited else "")))
+        except sqlite3.IntegrityError:  # the same key raced in through the other API instance
+            self._event(iid, "action_replayed", actor=actor, note=f"replay of {idempotency_key} (concurrent); applied once")
+            return self._require(iid)
+        inc["outbox"]["id"] = row["id"]
+        self._dispatch()
+        return self._wait(iid, idempotency_key)
+
+    def compensate(self, iid: str, actor: str) -> dict[str, Any]:
+        """Saga compensation of the applied remediation (e.g. revert the revert)."""
+        inc = self._require(iid)
+        rem = inc.get("remediation") or {}
+        if not rem.get("applied"):
+            raise Conflict("nothing to compensate", "no applied remediation is recorded on this incident")
+        if rem.get("compensation"):
+            raise Conflict("already compensated", rem["compensation"].get("detail", ""))
+        if inc["status"] not in ("VERIFYING", "PLANNING", "ESCALATED"):
+            raise Conflict("invalid transition", f"incident is {inc['status']}; compensate before closing")
+        key = f"comp-{iid}-{rem.get('merge_sha') or rem.get('idempotency_key') or 'sim'}"[:120]
+        if self.store.outbox_by_key(key):
+            return self._require(iid)
+        inc["outbox"] = {"key": key, "kind": "compensate", "status": "pending", "action": "compensate",
+                         "queued_at": _now(), "queued_by": actor}
+        self.store.enqueue_action(inc, action="compensate", idempotency_key=key,
+                                  payload={"kind": "compensate", "actor": actor},
+                                  event=("compensation_queued", actor, f"saga compensation queued (key {key})"))
+        self._dispatch()
+        return self._wait(iid, key)
+
+    def _dispatch(self) -> None:
+        if self.worker_mode == "inline":
+            from app.worker import Worker
+            Worker(self, worker_id=f"inline:{telemetry.SERVICE}").run_once()
+
+    def _wait(self, iid: str, key: str) -> dict[str, Any]:
+        """Give the worker a moment so the console usually sees the result; if it is
+        not done (worker stopped), return the queued incident (the API answers 202)."""
+        deadline = time.time() + (0 if self.worker_mode == "inline" else float(self.worker_cfg["request_wait_seconds"]))
+        while True:
+            row = self.store.outbox_by_key(key)
+            if not row or row["status"] in ("done", "failed") or time.time() >= deadline:
+                return self._require(iid)
+            time.sleep(0.2)
+
+    def apply_outbox(self, row: dict[str, Any], worker_id: str) -> None:
+        """Called by the worker for a claimed outbox row. Idempotent."""
+        iid, key = row["incident_id"], row["idempotency_key"]
+        payload = row.get("payload") or {}
+        with telemetry.span("worker.apply", kind="worker", incident=iid, key=key, kind_=payload.get("kind")):
+            inc = self._require(iid)
+            if payload.get("kind") == "compensate":
+                return self._apply_compensation(row, inc, worker_id)
+            if self.store.seen_key(key):
+                self.store.outbox_finish(row["id"], "done", {"replayed": True})
+                return
+            if inc["status"] != "EXECUTING":
+                self.store.outbox_finish(row["id"], "failed", {"error": f"incident is {inc['status']}, not EXECUTING"})
+                self._set_outbox(inc, "failed")
+                self._event(iid, "action_refused", actor=worker_id, note=f"outbox {key}: state changed to {inc['status']}; not applied")
+                return
+            action = payload.get("action") or inc["plan"]["actions"][0]
+            remediator = self.adapters.remediator()
+            try:
+                with telemetry.span("remediate.apply", kind="tool", adapter=remediator.name, action=action.get("action")):
+                    res = remediator.apply(incident=inc, action=action, idempotency_key=key, cause=inc.get("cause"))
+            except Exception as e:
+                telemetry.inc("cha_remediation_failures_total", adapter=remediator.name)
+                if row["attempts"] >= int(self.worker_cfg["max_attempts"]):
+                    self.store.outbox_finish(row["id"], "failed", {"error": str(e)[:300]})
+                    inc = self._require(iid)
+                    inc["status"] = "ESCALATED"
+                    self._set_outbox(inc, "failed")
+                    self._event(iid, "incident_escalated", actor=worker_id,
+                                note=f"{remediator.name} failed {row['attempts']}x: {str(e)[:160]}; human owns it now")
+                else:
+                    self.store.outbox_finish(row["id"], "pending", {"error": str(e)[:300], "retry": True})
+                    self._event(iid, "action_retry", actor=worker_id, note=f"attempt {row['attempts']} failed: {str(e)[:160]}")
+                return
+            res["idempotency_key"] = key
+            inc = self._require(iid)
+            inc["remediation"] = res
+            inc["simulated_recovered"] = bool(res.get("recovered"))
+            if action.get("action") == "roll_back" and not res.get("applied"):
+                inc["status"] = "ESCALATED"
+            else:
+                inc["status"] = "VERIFYING"
+            inc["outbox"] = {**(inc.get("outbox") or {}), "status": "done", "done_at": _now(), "worker": worker_id}
+            self.store.put_incident(inc)
+            self.store.record_key(key, iid, "applied")
+            self.store.outbox_finish(row["id"], "done", {k: res.get(k) for k in ("adapter", "applied", "recovered", "merge_sha", "detail")})
+            telemetry.inc("cha_actions_applied_total", adapter=remediator.name)
+            sha = f" merge {res['merge_sha'][:12]}" if res.get("merge_sha") else ""
+            self._event(iid, "action_executed", actor=payload.get("actor") or worker_id,
+                        note=f"{action['action']} on {action.get('target')} via {remediator.name}{sha} "
+                             f"(worker {worker_id}, attempt {row['attempts']}): {res.get('detail', '')}; idempotency_key={key}")
+            if inc["status"] == "ESCALATED":
+                self._event(iid, "incident_escalated", actor=worker_id, note=res.get("detail", "remediation not applied"))
+
+    def _apply_compensation(self, row: dict[str, Any], inc: dict[str, Any], worker_id: str) -> None:
+        rem = inc.get("remediation") or {}
+        from app.adapters.remediation import get_remediator
+        remediator = get_remediator(rem.get("adapter", "simulated"))  # compensate with the adapter that applied it
+        with telemetry.span("remediate.compensate", kind="tool", adapter=remediator.name):
+            res = remediator.compensate(incident=inc, remediation=rem)
+        inc["remediation"] = {**rem, "compensation": res}
+        inc["simulated_recovered"] = False
+        inc["recovery"] = None
+        if inc["status"] == "VERIFYING":
+            inc["status"] = "PLANNING"
+        inc["outbox"] = {**(inc.get("outbox") or {}), "status": "done", "done_at": _now(), "worker": worker_id}
         self.store.put_incident(inc)
-        self.store.record_key(idempotency_key, iid, "applied")
-        self._event(iid, "action_executed", actor=actor,
-                    note=f"{action['action']} on {action.get('target')} [SIMULATED]; idempotency_key={idempotency_key}")
+        self.store.outbox_finish(row["id"], "done", res)
+        self._event(inc["id"], "action_compensated", actor=(row.get("payload") or {}).get("actor") or worker_id,
+                    note=res.get("detail", "compensated"))
+
+    def _set_outbox(self, inc: dict[str, Any], status: str) -> None:
+        inc["outbox"] = {**(inc.get("outbox") or {}), "status": status, "done_at": _now()}
+        self.store.put_incident(inc)
+
+    # ---------- R15: operator edits the plan before approving ----------
+    def edit_plan(self, iid: str, actor: str, action: str, note: str = "") -> dict[str, Any]:
+        inc = self._require(iid)
+        if inc["status"] != "AWAITING_APPROVAL":
+            raise Conflict("invalid transition", f"a plan can be edited only while AWAITING_APPROVAL (is {inc['status']})")
+        ladder = {name: (lvl, idem, rev) for name, lvl, idem, rev in LADDER}
+        if action not in ladder:
+            raise Conflict("not on the ladder", f"'{action}' is not a recovery-ladder action: {sorted(ladder)}")
+        allow = set(((self.agent_cfg or {}).get("autonomy") or {}).get("per_action", {})) | {"fall_back", "escalate"}
+        if action not in allow:
+            raise Conflict("not allowlisted", f"'{action}' is not in config/agent.yaml autonomy.per_action")
+        old = inc["plan"]["actions"][0]
+        lvl, idem, rev = ladder[action]
+        new = asdict(ProposedAction(action=action, ladder_level=lvl, idempotency_class=idem, reversible=rev,
+                                    target=old.get("target"),
+                                    rationale=f"operator edit by {actor}: {old['action']} -> {action}"
+                                              + (f" ({note})" if note else "")))
+        trail = [g for g in inc["plan"]["guard_trail"] if g["guard"] not in ("operator_edit", "idempotency", "reversibility")]
+        trail += [{"guard": "idempotency", "passed": idem == "idempotent", "reason": idem},
+                  {"guard": "reversibility", "passed": rev, "reason": "reversible" if rev else "irreversible: a human must approve"},
+                  {"guard": "operator_edit", "passed": True,
+                   "reason": f"{actor} edited the plan {old['action']} -> {action}; still needs approval"}]
+        inc["plan"]["actions"] = [new]
+        inc["plan"]["guard_trail"] = trail
+        inc["plan"]["requires_approval"] = True
+        inc["plan"]["auto_executable"] = False
+        inc["plan"]["edited"] = {"by": actor, "from": old["action"], "to": action, "note": note[:200], "at": _now()}
+        if action == "escalate":
+            inc["status"] = "ESCALATED"
+        self.store.put_incident(inc)
+        self._event(iid, "plan_edited", actor=actor, note=f"{old['action']} -> {action}" + (f": {note[:200]}" if note else ""))
+        if action == "escalate":
+            self._event(iid, "incident_escalated", actor=actor, note="operator edited the plan to escalate")
         return inc
 
     def verify(self, iid: str) -> dict[str, Any]:
@@ -194,9 +387,13 @@ class IncidentService:
         if inc["status"] != "VERIFYING":
             raise Conflict("invalid transition", f"incident is {inc['status']}, not VERIFYING")
         recovered = bool(inc.get("simulated_recovered"))
+        rem = inc.get("remediation") or {}
+        method = ("cause: re-read the field on main after the merge (local Git mirror); "
+                  "symptom: re-observe indicator [SIMULATED]") if rem.get("adapter") == "git_pr" \
+            else "re-observe indicator after remediation [SIMULATED]"
         inc["recovery"] = {
             "verified": recovered,
-            "method": "re-observe indicator after remediation [SIMULATED]",
+            "method": method,
             "indicator_recovered": recovered,
         }
         if recovered:
@@ -330,6 +527,10 @@ class Conflict(Exception):
     def __init__(self, code: str, detail: str):
         super().__init__(detail)
         self.code, self.detail = code, detail
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def asdict_rev(c) -> dict[str, Any]:

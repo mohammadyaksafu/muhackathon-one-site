@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity, Bot, ChevronsLeft, ChevronsRight, FlaskConical, LayoutDashboard, LogOut, MessageSquareText,
-  FileSearch, PlayCircle, Radio, ShieldAlert, Siren, Sparkles,
+  BookOpen, FileSearch, PlayCircle, Radio, ServerCog, ShieldAlert, Siren, Sparkles,
 } from "lucide-react";
 import { useAuth } from "../auth";
 import { AppProvider, useApp, type View } from "../store";
@@ -16,6 +16,7 @@ import Agent from "./Agent";
 import Collect from "./Collect";
 import Analysis from "./Analysis";
 import LogAnalyzer from "./LogAnalyzer";
+import Platform from "./Platform";
 
 const NAV: { id: View; label: string; icon: JSX.Element; group: string; desc: string }[] = [
   { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} />, group: "Operate", desc: "Fleet health at a glance" },
@@ -25,6 +26,7 @@ const NAV: { id: View; label: string; icon: JSX.Element; group: string; desc: st
   { id: "agent", label: "Bounded Agent", icon: <Bot size={18} />, group: "AI", desc: "R15/R16 · tools under guardrails" },
   { id: "analysis", label: "Analysis", icon: <FlaskConical size={18} />, group: "AI", desc: "R8–R14 · advanced scenarios I–Q" },
   { id: "collect", label: "Collect", icon: <Radio size={18} />, group: "Platform", desc: "R7 · OpenTelemetry Collector" },
+  { id: "platform", label: "Platform", icon: <ServerCog size={18} />, group: "Platform", desc: "R17 worker & outbox · live adapters · R13 own traces · Git mirror" },
 ];
 
 export default function Console() {
@@ -98,6 +100,10 @@ function ShellInner() {
               </div>
             )}
             {!collapsed && (
+              <a className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-white" title="API docs (Swagger): try every endpoint"
+                href="/api/docs" target="_blank" rel="noreferrer"><BookOpen size={16} /></a>
+            )}
+            {!collapsed && (
               <button className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-sev1" title="Sign out"
                 onClick={() => { logout(); toast("info", "Signed out"); }}><LogOut size={16} /></button>
             )}
@@ -138,6 +144,7 @@ function ShellInner() {
               {view === "dashboard" && <Dashboard />}
               {view === "incidents" && <Incidents />}
               {view === "simulator" && <Simulator />}
+              {view === "platform" && <Platform />}
               {view === "agent" && <Agent />}
               {view === "collect" && <Collect />}
               {view === "analysis" && <Analysis />}

@@ -37,8 +37,20 @@ export const api = {
   approve: (id: string) => req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "approve" }),
   reject: (id: string, reason: string) =>
     req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "reject", reason }),
-  execute: (id: string) =>
-    req<Incident>("POST", `/incidents/${id}/actions`, { idempotency_key: `exec-${id}` }),
+  // R17: the API writes an outbox row; the worker applies it. Wait for the worker
+  // (up to waitMs) so callers usually get the applied incident; else the queued one.
+  execute: async (id: string, waitMs = 20000) => {
+    let inc = await req<Incident>("POST", `/incidents/${id}/actions`, { idempotency_key: `exec-${id}` });
+    const end = Date.now() + waitMs;
+    while (["pending", "running"].includes(inc.outbox?.status ?? "") && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 700));
+      inc = await req<Incident>("GET", `/incidents/${id}`);
+    }
+    return inc;
+  },
+  editPlan: (id: string, action: string, note: string) =>
+    req<Incident>("POST", `/incidents/${id}/plan`, { action, note }),
+  compensate: (id: string) => req<Incident>("POST", `/incidents/${id}/compensation`),
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
@@ -56,11 +68,27 @@ export const api = {
   // R15/R16 agent
   agentScenarios: () => req<string[]>("GET", "/agent/scenarios"),
   agentConfig: () => req<any>("GET", "/agent/config"),
-  agentRun: (s: string) => req<any>("POST", `/agent/run/${s}`),
+  agentRun: (s: string, paceMs = 0) => req<any>("POST", `/agent/run/${s}${paceMs ? `?pace_ms=${paceMs}` : ""}`),
+  agentAutonomy: (level: string) => req<any>("PUT", "/agent/autonomy", { level }),
+  trajectories: () => req<any[]>("GET", "/agent/trajectories"),
+  trajectory: (id: string) => req<any>("GET", `/agent/trajectories/${id}`),
+  replayTrajectory: (id: string) => req<any>("POST", `/agent/trajectories/${id}/replay`),
   agentKill: (on: boolean) => req<{ kill_switch: boolean }>("POST", "/agent/kill", { on }),
   // R7 collect
   collectStatus: () => req<any>("GET", "/collect/status"),
   collectReplay: (s: string) => req<any>("POST", `/collect/replay/${s}`),
+  collectFaults: () => req<string[]>("GET", "/collect/faults"),
+  collectFault: (s: string, f: string) => req<any>("POST", `/collect/fault/${s}/${f}`),
+  // platform: R17 worker, swap-live adapters, R13 own telemetry, R11 git
+  workerStatus: () => req<any>("GET", "/worker/status"),
+  adapters: () => req<any>("GET", "/admin/adapters"),
+  setAdapter: (port: string, adapter: string) => req<any>("PUT", `/admin/adapters/${port}`, { adapter }),
+  platformAudit: () => req<any[]>("GET", "/admin/audit"),
+  traces: (limit = 25) => req<any>("GET", `/telemetry/traces?limit=${limit}`),
+  selfMetrics: () => req<any>("GET", "/telemetry/metrics"),
+  gitLog: () => req<any>("GET", "/git/log"),
+  analysisVariants: () => req<string[]>("GET", "/analysis/variants"),
+  runGitSaga: (s: string) => req<any>("POST", `/remediate-saga/${encodeURIComponent(s)}/run`),
   // R8-R14 analysis
   analysisScenarios: () => req<string[]>("GET", "/analysis/scenarios"),
   observe: (s: string) => req<any>("GET", `/observe/${s}`),

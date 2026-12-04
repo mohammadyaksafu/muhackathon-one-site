@@ -31,6 +31,7 @@ export interface Action {
 export interface Plan {
   actions: Action[]; requires_approval: boolean; auto_executable: boolean;
   guard_trail: Guard[]; disposition: string; disposition_reason: string;
+  edited?: { by: string; from: string; to: string; note: string; at: string };
 }
 export interface Reasoning {
   narrative: string; confidence: string; abstain: boolean;
@@ -47,6 +48,8 @@ export interface Incident {
   history?: HistoryEvent[];
   learning?: Learning;
   ai_at_work?: any;
+  outbox?: { key: string; kind: string; status: string; action: string; queued_at?: string; done_at?: string; worker?: string; queued_by?: string } | null;
+  remediation?: any;
 }
 
 export interface Learning {

@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { can, useAuth } from "../auth";
-import { Inbox, Play, Radio, Satellite } from "lucide-react";
+import { Bug, Inbox, Play, Radio, Satellite } from "lucide-react";
 import { useApp } from "../store";
 import { Card, PageHeader, Spinner } from "../ui";
 
 const ADV = ["I", "J", "K", "L", "M", "N", "O", "P", "Q"];
+const FAULT_LABEL: Record<string, string> = {
+  broken_traceparent: "Broken traceparent",
+  split_tail_sampler: "Split tail sampler",
+  dropped_exemplars: "Dropped exemplars",
+  collector_outage_90s: "90-second Collector outage",
+};
 
 export default function Collect() {
   const { user } = useAuth();
@@ -14,6 +20,15 @@ export default function Collect() {
   const [last, setLast] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  const [faultScen, setFaultScen] = useState("I");
+  const [fault, setFault] = useState("broken_traceparent");
+  const [faultRes, setFaultRes] = useState<any>(null);
+  const injectFault = async () => {
+    setErr(""); setBusy("fault");
+    try { setFaultRes(await api.collectFault(faultScen, fault)); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(""); }
+  };
 
   const refresh = () => api.collectStatus().then(setStatus).catch((e) => setErr(e.message));
   useEffect(() => { refresh(); const t = setInterval(refresh, 5000); return () => clearInterval(t); }, []);
@@ -54,6 +69,34 @@ export default function Collect() {
           ))}
         </div>
         <div className="mt-1 text-[11px] text-slate-500">72h counters + OTLP traces/logs → forwarded to the real Collector, then ingested with tail-sampling + dedupe.</div>
+      </Card>
+
+      <Card title="Inject a Collector fault" subtitle="R7 · each fault is injected, detected and handled — the platform labels degraded data instead of pretending it is complete" icon={<Bug size={16} />}>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="input py-1.5 text-sm" value={fault} onChange={(e) => setFault(e.target.value)}>
+            {Object.entries(FAULT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <span className="text-xs text-slate-500">on scenario</span>
+          <select className="input py-1.5 text-sm" value={faultScen} onChange={(e) => setFaultScen(e.target.value)}>
+            {ADV.map((s) => <option key={s} value={s}>{s} — {titleOf(s)}</option>)}
+          </select>
+          <button className="btn btn-primary" disabled={!can(user?.role, "seed") || !!busy} onClick={injectFault}>
+            {busy === "fault" ? <Spinner className="h-3 w-3" /> : <Bug size={14} />} Inject
+          </button>
+        </div>
+        {faultRes && (
+          <div className="mt-4 grid gap-4 lg:grid-cols-3">
+            <div><div className="label mb-1">injected</div><p className="text-sm text-sev2">{faultRes.injected}</p>
+              <div className="label mb-1 mt-3">numbers</div>
+              <div className="space-y-0.5">{Object.entries(faultRes.numbers ?? {}).map(([k, v]) => (
+                <div key={k} className="flex justify-between text-xs"><span className="text-slate-400">{k.replace(/_/g, " ")}</span><span className="font-mono text-slate-100">{String(v)}</span></div>))}</div>
+            </div>
+            <div><div className="label mb-1">detected</div>{(faultRes.detected ?? []).map((d: string, i: number) => <div key={i} className="mb-1 text-xs text-slate-300">● {d}</div>)}</div>
+            <div><div className="label mb-1">handled</div>{(faultRes.handled ?? []).map((d: string, i: number) => <div key={i} className="mb-1 text-xs text-good">✓ {d}</div>)}
+              {faultRes.labelled_degraded && <div className="mt-2 chip border-sev2/50 text-sev2">labelled DEGRADED</div>}
+              {faultRes.real_drill && <div className="mt-2 text-[11px] text-slate-500">real drill: <code className="mono-code">{faultRes.real_drill}</code></div>}</div>
+          </div>
+        )}
       </Card>
 
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}

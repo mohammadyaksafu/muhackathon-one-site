@@ -9,6 +9,18 @@ reasoning:
     endpoint: http://localhost:11434
     timeout_seconds: 30
 
+remediation:
+  adapter: simulated        # simulated | git_pr   (switch live: PUT /admin/adapters/remediation)
+
+# R17 worker + transactional outbox (app/worker.py). CHA_WORKER=external in Docker.
+worker:
+  poll_seconds: 0.5
+  lease_seconds: 20         # a claimed row whose worker died is re-claimed after this
+  max_attempts: 3           # then the row is failed and the incident escalated
+  stall_seconds: 15         # heartbeat older than this -> "worker stall" alert fires
+  queue_age_alert_seconds: 30   # oldest pending row older than this -> alert fires
+  request_wait_seconds: 6   # the API waits this long for the worker, then answers 202
+
 autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
   default: L1
   per_action:
