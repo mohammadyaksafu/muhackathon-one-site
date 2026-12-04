@@ -434,6 +434,15 @@ def _incident_scores(iid: str) -> dict[str, Any]:
     return _scores.incident_scores(inc, load_scenario(inc["scenario"]), svc.list())
 
 
+@app.get("/ml/status")
+def ml_status(user: dict = Depends(require("read"))):
+    from app.ml import classifier, embed
+    return {"m1": embed.status(), "m2": classifier.status(),
+            "m3": {"model": "change-intent judge: LLM when configured, keyword rules otherwise",
+                   "adapter": getattr(svc.reasoner, "name", "rules")},
+            "policy": "ML proposes, rules verify, humans decide"}
+
+
 @app.get("/incidents/{iid}/scores")
 def incident_scores(iid: str, user: dict = Depends(require("read"))):
     return _incident_scores(iid)
@@ -483,6 +492,10 @@ def chat(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("
                                            "method": sc["cosine"]["method"]},
                                 "learning": inc.get("learning")}
             record["decision_trace"] = sc["decision_trace"]
+            ai = inc.get("ai_at_work") or {}
+            record["ai_at_work"] = {"m3_change_intent": ai.get("m3"),
+                                    "m2_log_reading": {k: (ai.get("m2") or {}).get(k) for k in ("rule_mechanism", "agreement", "verdict")},
+                                    "policy": ai.get("policy")}
         except Exception:
             pass
     else:

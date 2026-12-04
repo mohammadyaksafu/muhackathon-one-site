@@ -43,7 +43,7 @@ check(abs(q1 - (-0.3)) < 1e-9 and abs(q2 - (-0.51)) < 1e-9 and n2 == 2, f"Q: 0 -
 
 print("3. the SAME scenario again: learned value demotes auto -> approval")
 b2 = svc.ingest("B")
-g = b2["plan"]["guard_trail"][-1]
+g = next(x for x in b2["plan"]["guard_trail"] if x["guard"] == "learned_human_preference")
 check(b2["status"] == "AWAITING_APPROVAL", f"B now waits for a human ({b2['status']})")
 check(g["guard"] == "learned_human_preference" and not g["passed"], "guard 'learned_human_preference' named in the trail")
 

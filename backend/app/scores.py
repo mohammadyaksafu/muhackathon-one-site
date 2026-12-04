@@ -32,6 +32,15 @@ STOP = {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "at"
 DAYS_30_S = 30 * 86400
 
 
+def sem(a: str, b: str) -> Optional[float]:
+    """M1 semantic cosine (MiniLM embeddings); None when the local model is unavailable."""
+    try:
+        from app.ml.embed import semantic_cosine
+        return semantic_cosine(a, b)
+    except Exception:
+        return None
+
+
 # ---------------- primitives ----------------
 def tokens(text: str) -> list[str]:
     text = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text or ""))          # camelCase -> camel Case
@@ -182,10 +191,12 @@ def incident_scores(inc: dict[str, Any], sc, others: list[dict[str, Any]] | None
     for c in sc.config_revisions:
         txt = _rev_text(c)
         cands.append({"ref": c.commit_sha, "object": f"{c.object_kind}/{c.object_name}", "field": c.field,
-                      "committed_at": c.committed_at, "cosine": cosine(sig, txt), "shared_terms": shared_terms(sig, txt),
+                      "committed_at": c.committed_at, "cosine": cosine(sig, txt), "semantic_cosine": sem(sig, txt),
+                      "shared_terms": shared_terms(sig, txt),
                       "chosen_by_rules": bool(at.get("attributed") and c.commit_sha == at.get("change_event"))})
     cands.sort(key=lambda c: -c["cosine"])
     chosen_cos = next((c["cosine"] for c in cands if c["chosen_by_rules"]), None)
+    chosen_sem = next((c["semantic_cosine"] for c in cands if c["chosen_by_rules"]), None)
 
     # --- cosine: similar past incidents ---
     def isig(i):
@@ -196,8 +207,8 @@ def incident_scores(inc: dict[str, Any], sc, others: list[dict[str, Any]] | None
     for o in others or []:
         if o.get("id") != inc.get("id"):
             similar.append({"id": o["id"], "title": o.get("title"), "severity": o.get("severity"),
-                            "cosine": cosine(isig(inc), isig(o))})
-    similar = sorted(similar, key=lambda s: -s["cosine"])[:4]
+                            "cosine": cosine(isig(inc), isig(o)), "semantic_cosine": sem(isig(inc), isig(o))})
+    similar = sorted(similar, key=lambda s: -(s["semantic_cosine"] if s["semantic_cosine"] is not None else s["cosine"]))[:4]
 
     # --- safety + learning ---
     trail = pl.get("guard_trail", [])
@@ -229,6 +240,10 @@ def incident_scores(inc: dict[str, Any], sc, others: list[dict[str, Any]] | None
              "high = change inside window on the mechanism's field + metric, log and span evidence",
              "rules decide; the LLM may lower but never raise it", "attributed" if at.get("attributed") else "declined",
              f"evidence kinds {sorted(kinds)}; coverage {coverage:.0%}"),
+        _row("Attribute", "Semantic similarity of the chosen cause (M1)", chosen_sem,
+             "supporting only", "cos(MiniLM(failure signature), MiniLM(revision text))",
+             "model available" if chosen_sem is not None else "model unavailable",
+             "meaning-level agreement; catches same meaning in different words"),
         _row("Attribute", "Cosine similarity of the chosen cause", chosen_cos,
              "supporting only (names can be a trap)", "cos(failure signature, revision text)",
              f"rank {[c['ref'] for c in cands].index(at.get('change_event')) + 1} of {len(cands)} by text"
@@ -252,8 +267,9 @@ def incident_scores(inc: dict[str, Any], sc, others: list[dict[str, Any]] | None
         "correlation": {"factors": corr, "evidence_join_rate": join_rate, "evidence_coverage": coverage,
                         "method": "phi coefficient between each binary factor and request failure"},
         "cosine": {"signature_terms": [t for t, _ in Counter(tokens(sig)).most_common(10)],
-                   "candidates": cands, "chosen_cause_cosine": chosen_cos, "similar_incidents": similar,
-                   "method": "bag-of-words cosine; supporting signal only, rules decide"},
+                   "candidates": cands, "chosen_cause_cosine": chosen_cos, "chosen_cause_semantic": chosen_sem,
+                   "similar_incidents": similar,
+                   "method": "word cosine (bag-of-words) and semantic cosine (MiniLM embeddings, M1); supporting signals only, rules decide"},
         "mechanism": at.get("mechanism"), "confidence": at.get("confidence"),
         "missing_evidence": at.get("missing_evidence", []),
         "safety": {"passed": len(trail) - len(failed), "total": len(trail),
@@ -327,7 +343,7 @@ def advanced_scores(scenario: str, bias=None) -> dict[str, Any]:
         txt = f"{c.get('change')} {c.get('source')} {c.get('ref')}"
         cands.append({"ref": c["ref"], "source": c["source"], "change": c.get("change"), "relevance": c["relevance"],
                       "rule_relevance": c.get("rule_relevance", c["relevance"]), "learned_bonus": c.get("learned_bonus", 0),
-                      "cosine": cosine(sig, txt), "shared_terms": shared_terms(sig, txt),
+                      "cosine": cosine(sig, txt), "semantic_cosine": sem(sig, txt), "shared_terms": shared_terms(sig, txt),
                       "change_onset_r": onset_r, "minutes_before": c.get("minutes_before")})
     top = cands[0] if cands else None
     trace = [
@@ -349,7 +365,7 @@ def advanced_scores(scenario: str, bias=None) -> dict[str, Any]:
              "mesh flag at reporter=source -> proxy; plain 503 at both reporters -> application", at.get("dominant_flag") or "-",
              at.get("discriminator") or at.get("mechanism_text")),
         _row("Attribute", "Top candidate (by mechanism)", top and f"rel {top['relevance']}", "relevance >= 3 = strong",
-             "rank by mechanism, never by recency", top and top["ref"], top and f"cosine {top['cosine']}, change-onset r {top['change_onset_r']}"),
+             "rank by mechanism, never by recency", top and top["ref"], top and f"cosine {top['cosine']}, semantic {top['semantic_cosine']}, change-onset r {top['change_onset_r']}"),
         _row("Attribute", "Missing evidence", len(at.get("missing_evidence", [])), ">= 2 gaps -> insufficient evidence",
              "abstain rather than guess", at.get("verdict"), "; ".join(at.get("missing_evidence", [])) or "nothing missing"),
     ]
@@ -357,7 +373,8 @@ def advanced_scores(scenario: str, bias=None) -> dict[str, Any]:
             "correlation": {"signals": corr[:8], "joined_trace_ids": co["joined_trace_ids"], "join_gaps": co["join_gap_count"],
                             "method": "Pearson r between the incident signal (all non-baseline 5xx, per minute, 72 h) and each 5xx / envoy overflow series; "
                                       "change-onset r = Pearson between a step at the change time and the error series"},
-            "cosine": {"signature": sig, "candidates": cands, "method": "bag-of-words cosine; supporting signal only, rules decide"},
+            "cosine": {"signature": sig, "candidates": cands,
+                       "method": "word cosine + semantic cosine (MiniLM, M1); supporting signals only, rules decide"},
             "mechanism": at.get("mechanism"), "mechanism_text": at.get("mechanism_text"), "verdict": at.get("verdict"),
             "missing_evidence": at.get("missing_evidence", []), "ruled_out": at.get("ruled_out", []),
             "decision_trace": trace}

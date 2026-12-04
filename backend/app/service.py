@@ -21,6 +21,8 @@ from app.core.remediation import propose_action_for, run_safety_chain
 from app.core.slo import compute_indicator
 from app.core.models import GuardDecision
 from app.learning import Learner, context_key
+from app.ml import classifier as ml_classifier, intent as ml_intent
+from app.ml.verify import core_to_class
 
 
 class IncidentService:
@@ -109,6 +111,20 @@ class IncidentService:
         else:
             plan = replace(plan, guard_trail=[*plan.guard_trail,
                            GuardDecision("learned_human_preference", True, advice["note"])])
+        # AI proposes, rules verify (docs/best-solution-ml.md)
+        ai = self._ai_at_work(iid, sc, attr, cause, decision_time)
+        m3 = ai.get("m3")
+        if m3 and ml_intent.caution(m3) and plan.disposition == "auto":
+            why = f"change intent read as {m3['intent']} ({m3['source']}): {m3['rationale']}; ask a human before reverting"
+            plan = replace(plan, requires_approval=True, auto_executable=False, disposition="await_approval",
+                           disposition_reason=why,
+                           guard_trail=[*plan.guard_trail, GuardDecision("change_intent", False, why)])
+            m3["verdict"] = "accepted: made the decision more careful (auto -> approval)"
+        elif m3:
+            plan = replace(plan, guard_trail=[*plan.guard_trail, GuardDecision(
+                "change_intent", True, f"intent {m3['intent']} ({m3['source']}); "
+                + ("approval already required" if ml_intent.caution(m3) else "no extra caution needed"))])
+            m3["verdict"] = "recorded: " + ("decision already careful" if ml_intent.caution(m3) else "no change")
         self._event(iid, "plan_proposed", note=f"{action.action} -> {plan.disposition}: {plan.disposition_reason}")
 
         status = self._status_from_plan(attr, plan)
@@ -131,6 +147,7 @@ class IncidentService:
             "recovery": None, "closure": None,
             "simulated_recovered": False,
             "learning": advice,
+            "ai_at_work": ai,
         }
         self.store.put_incident(incident)
         return incident
@@ -204,6 +221,44 @@ class IncidentService:
         self._event(iid, "incident_resolved", actor=actor,
                     note=f"closed; budget consumed {inc['indicator']['budget_consumed_fraction']:.4f}")
         return self._learn(inc, "close", actor)
+
+    def _ai_at_work(self, iid: str, sc, attr, cause, decision_time) -> dict[str, Any]:
+        out: dict[str, Any] = {"policy": "ML proposes, rules verify, humans decide"}
+        # M2: classify the incident's warn/error log lines; compare with the rule mechanism
+        lines = [l for l in sc.log_lines if l.get("level") in ("warn", "error")][:50]
+        rule_cls = core_to_class(attr.mechanism)
+        try:
+            preds = ml_classifier.classify([str(l.get("message", "")) for l in lines]) if lines else []
+        except Exception as e:
+            preds, out["m2_error"] = [], type(e).__name__
+        if preds:
+            rows = [{"ref": l.get("id"), "text": str(l.get("message", ""))[:160], "label": p["label"],
+                     "model_score": p["model_score"],
+                     "agrees_with_rules": (p["label"] == rule_cls) if rule_cls else None}
+                    for l, p in zip(lines, preds)]
+            judged = [r for r in rows if r["agrees_with_rules"] is not None]
+            out["m2"] = {"model": "M2 MLP on MiniLM", "rule_mechanism": rule_cls, "lines": rows,
+                         "agreement": round(sum(r["agrees_with_rules"] for r in judged) / len(judged), 3) if judged else None,
+                         "verdict": "advisory: the rule mechanism stands; agreement shown"}
+            self._event(iid, "ai_proposed", note=(
+                f"M2 read {len(rows)} log line(s): " + ", ".join(sorted({r['label'] for r in rows}))
+                + (f"; agreement with rules {out['m2']['agreement']:.0%}" if out['m2']['agreement'] is not None else "")))
+        else:
+            out["m2"] = {"model": "M2", "available": ml_classifier.available(), "lines": []}
+        # M3: change intent of the attributed change
+        if cause is not None:
+            age = None
+            try:
+                age = round((decision_time - datetime.fromisoformat(cause.committed_at)).total_seconds() / 60, 1)
+            except Exception:
+                pass
+            m3 = ml_intent.judge(asdict(cause), age, self.reasoner,
+                                 self.safety.get("emergency_pattern", "^EMERGENCY-"))
+            m3["commit"] = cause.commit_sha
+            m3["message"] = cause.message
+            out["m3"] = m3
+            self._event(iid, "ai_proposed", note=f"M3 read {cause.commit_sha} as {m3['intent']} ({m3['source']}): {m3['rationale']}")
+        return out
 
     def feedback(self, iid: str, good: bool, actor: str, note: str = "") -> dict[str, Any]:
         """Explicit human rating of the attribution + plan (thumbs up / down)."""
