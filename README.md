@@ -68,6 +68,7 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 | Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
 | Scores & decision trace (SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity) | `python -I backend/scripts/verify_scores.py` | 17/17 checks pass |
+| Local ML layer (M1 embeddings, M2 log classifier, M3 change intent, rule verifier; A–H verdicts unchanged) | `python -I backend/scripts/verify_ml.py` | 22/22 checks pass |
 
 The Part II checks turn each prose expectation into assertions on the platform's output (e.g. *"recent commit explicitly ruled out"*, *"mesh exonerated, upstream dependency named"*, *"cause removed, symptom persists"*). They never compare against a hard-coded SHA, so regenerated fixtures still exercise the logic.
 
@@ -210,7 +211,15 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
    - **Correlation:** phi coefficient between each request factor (canary, mesh rate-limited, retried, after the change, route) and failure for A–H (B → canary 0.975, C → rate-limited 0.992, D → retried 0.80); Pearson r between the incident's per-minute 5xx and each counter, and between a step at each change's time and the errors, for I–Q; Pearson r between each mechanism's hits and the error timeline for uploaded logs.
    - **Cosine similarity:** bag-of-words cosine between the failure signature and each candidate change (and between incidents, for "similar incidents"). It is a supporting signal only: in scenario I the app deploy correlates in time (r 0.93) but the mechanism ranks it below the pool commit.
    - **Decision trace:** one row per decision with score, threshold, rule and result. The chatbot receives it and, when asked "why" or about a score, walks through it (the rules explainer does the same without an LLM).
-8. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
+8. **Local ML layer: ML proposes, rules verify, humans decide** (`backend/app/ml/`, design in [`docs/best-solution-ml.md`](docs/best-solution-ml.md)):
+   - **M1 semantic similarity:** `all-MiniLM-L6-v2` (Apache-2.0), quantized ONNX, about 23 MB, CPU, ≈200 lines/s. Gives a meaning-level cosine next to the word cosine. Supporting signal only.
+   - **M2 log → failure mechanism:** an MLP on M1 embeddings, trained by `backend/ml/train_log_classifier.py`. **Held-out macro-F1 0.73 on phrasings never seen in training** (template-level split); 17/17 hand-written challenge lines. See [`docs/model-card-m2.md`](docs/model-card-m2.md).
+     - It reads only lines no rule matched.
+     - Every proposal passes a rule verifier: known mechanism, score ≥ 0.5, Envoy flag wins, ≥ 3 agreeing lines, ML alone ≤ medium confidence.
+     - Its agreement check found a real regex bug: `ejected` matched inside "rejected".
+   - **M3 change intent:** the LLM (keyword rules as fallback) reads the attributed commit, e.g. CFG-014 "hotfix" → *deliberate mitigation*. It may only add caution (auto → approval), never remove a guard.
+   - Shown on each incident ("AI at work") and in the Log Analyzer ("Local ML reading"). `GET /ml/status` returns the model status and metrics. Try `test-logs/novel-wording-db-saturation.jsonl`: rules find nothing; ML finds the DB saturation.
+9. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
 
 ## 12. External dependencies
 
@@ -233,6 +242,7 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
 - **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
 - **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. No OpenTelemetry Collector runs on the server, so the *Collect* page reports it as down there.
+- **Local ML** (M2) is trained on phrasings we wrote, not real customer logs: 73% macro-F1 on unseen wording, so it never decides alone. Weakest classes are `dns_error`, `no_healthy_upstream` and `none`. The API image is about 150 MB larger (onnxruntime + model).
 - **Reinforcement learning** is a small tabular bandit learned only from demo decisions; with few samples it changes little, and it is deliberately limited to making decisions more conservative. `POST /reset` keeps what was learned; `POST /learn/reset` (or *Analysis → reset learning*) clears it.
 - **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.
 
