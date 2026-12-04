@@ -67,6 +67,7 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 | Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 24/24 checks pass |
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 | Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
+| Scores & decision trace (SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity) | `python -I backend/scripts/verify_scores.py` | 17/17 checks pass |
 
 The Part II checks turn each prose expectation into assertions on the platform's output (e.g. *"recent commit explicitly ruled out"*, *"mesh exonerated, upstream dependency named"*, *"cause removed, symptom persists"*). They never compare against a hard-coded SHA, so regenerated fixtures still exercise the logic.
 
@@ -204,7 +205,12 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
    - **Effect:** when humans keep scoring an action badly in a context (Q ≤ −0.3 over ≥ 2 decisions), a later incident in that context is **demoted from auto-run to approval**, with a failed `learned_human_preference` guard in the safety trail. Alternatives are ranked by learned value for the operator.
    - **Operator corrections (R14):** on *Analysis → R10*, "this is the cause" gives that candidate's change (source + path + field, never a SHA) +1 and the wrongly ranked top candidate −1 (capped at ±2). Later attributions add this bonus to the rule score and show both numbers.
    - **Safety:** learning is advisory and conservative-only. It never explores by trying actions, never raises autonomy, never skips a guard, never approves or executes. Q is a learned value, not a probability. No neural network is trained.
-7. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
+7. **Scores & decision trace** (`backend/app/scores.py`; `GET /incidents/{id}/scores`, `GET /analysis/scores/{scenario}`, and `scores` inside every Log Analyzer report). Shown on the incident page, the Analysis page and the Log Analyzer:
+   - **SLI** = 1 − user-visible failed/total; **SLO** from config; **error budget** = 1 − SLO; **burn** = error rate ÷ (1 − SLO); **budget consumed** = failed ÷ (rps × 30 days × (1 − SLO)) (scenario A: 1.64%, as in Appendix C); **days to exhaust** = 30 ÷ burn.
+   - **Correlation:** phi coefficient between each request factor (canary, mesh rate-limited, retried, after the change, route) and failure for A–H (B → canary 0.975, C → rate-limited 0.992, D → retried 0.80); Pearson r between the incident's per-minute 5xx and each counter, and between a step at each change's time and the errors, for I–Q; Pearson r between each mechanism's hits and the error timeline for uploaded logs.
+   - **Cosine similarity:** bag-of-words cosine between the failure signature and each candidate change (and between incidents, for "similar incidents"). It is a supporting signal only: in scenario I the app deploy correlates in time (r 0.93) but the mechanism ranks it below the pool commit.
+   - **Decision trace:** one row per decision with score, threshold, rule and result. The chatbot receives it and, when asked "why" or about a score, walks through it (the rules explainer does the same without an LLM).
+8. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
 
 ## 12. External dependencies
 

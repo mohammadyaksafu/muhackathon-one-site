@@ -543,6 +543,7 @@ It also generates a post-incident review.
 | `scripts/verify_chain.py` | R2–R4 behaviour A–H | ✅ |
 | `scripts/verify_part2.py` | I–R + kill switch vs. `cases-part2.json` (behavioural assertions, no hard-coded SHAs) | ✅ 24/24 |
 | `scripts/verify_logs.py` | Log Analyzer on four samples | ✅ 19/19 |
+| `scripts/verify_scores.py` | SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity, decision trace | ✅ 17/17 |
 | `scripts/verify_learning.py` | RL from human triggers: Q updates, demotion, never raises autonomy, correction reuse | ✅ 15/15 |
 
 **Gaps**
