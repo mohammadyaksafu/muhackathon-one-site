@@ -71,12 +71,13 @@
   #status { font-size: 13px; color: var(--muted); align-self: center; }
   @media (max-width: 760px) { .grid3 { grid-template-columns: 1fr; } nav.jump { display: none; } .req { grid-template-columns: 1fr; } .rid { grid-row: auto; } }
 </style>
+<link rel="stylesheet" href="/mywork/flows.css" />
 </head>
 <body>
 <header class="top"><div class="wrap">
   <div class="brand">CHA-BAGAN OPS AI <small>· my work</small></div>
   <nav class="jump">
-    <a href="#obs">Grafana · Prometheus · Loki · Tempo</a><a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
+    <a href="#how">How it works</a><a href="#obs">Grafana · Prometheus · Loki · Tempo</a><a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
   </nav>
 </div></header>
 
@@ -102,6 +103,11 @@
       <div class="tile"><b>Live check</b><span>runs the call now against this server and shows the key numbers</span></div>
     </div>
   </section>
+
+  <h2 class="sec" id="how">How it works · animated, step by step</h2>
+  <p class="secnote">Five walkthroughs: the solving approach for Part I, Part II and Part III, the agentic architecture and the hybrid ML architecture.
+    Press <b>Play</b>, or step with ◀ ▶ (keyboard ← →). Each step lights up the parts involved, shows real numbers from the scenarios, and links to where you can see it live.</p>
+  <div id="flows"></div>
 
   <h2 class="sec" id="obs">Observability stack · Grafana, Prometheus, Loki, Tempo</h2>
   <p class="secnote">The real OpenTelemetry pipeline behind R7 and R13, running next to the platform. Read-only: anyone can look, nobody can change anything.</p>
@@ -738,5 +744,6 @@
     });
   })();
 </script>
+<script src="/mywork/flows.js" defer></script>
 </body>
 </html>
