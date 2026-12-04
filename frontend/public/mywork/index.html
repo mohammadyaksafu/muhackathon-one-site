@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>My work · CHA-BAGAN OPS AI · R1–R17 evidence</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f9d5c'/%3E%3Cpath d='M7 25C7 15 14 7 25 7C25 18 18 25 7 25Z' fill='%23a3e05a'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #0a0f0d; --panel: #111a16; --panel2: #16221c; --line: #22332a; --text: #e6efe9; --muted: #8fa39a;
+    --dim: #5f736a; --accent: #3ccf7e; --accent-soft: #a3e05a; --warn: #f0b429; --bad: #f2555a; --info: #6cb4ff;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0d1512; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: #cfe8d9; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  header.top { position: sticky; top: 0; z-index: 5; background: rgba(10,15,13,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  header.top .wrap { display: flex; align-items: center; gap: 14px; height: 60px; }
+  .brand { font-weight: 700; letter-spacing: .2px; }
+  .brand small { color: var(--muted); font-weight: 500; margin-left: 6px; }
+  nav.jump { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+  nav.jump a { font-size: 12px; color: var(--muted); padding: 3px 7px; border-radius: 6px; }
+  nav.jump a:hover { background: var(--panel2); color: var(--text); text-decoration: none; }
+  .hero { padding: 40px 0 18px; }
+  .hero h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.2; }
+  .hero p { margin: 0; color: var(--muted); max-width: 760px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 8px 14px; border-radius: 9px; font-size: 14px; cursor: pointer; font-family: inherit; }
+  .btn:hover { border-color: var(--accent); text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #05231a; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: .55; cursor: wait; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 22px 0 6px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 13px; margin-bottom: 4px; }
+  .tile span { color: var(--muted); font-size: 13px; }
+  .roles { font-size: 13px; color: var(--muted); margin-top: 12px; }
+  h2.sec { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--accent-soft); margin: 38px 0 4px; }
+  p.secnote { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
+  .req { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 12px; display: grid; grid-template-columns: 64px 1fr; gap: 4px 16px; }
+  .req:target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .rid { grid-row: span 4; font-weight: 800; font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .req h3 { margin: 0; font-size: 17px; }
+  .req .what { color: var(--muted); font-size: 14px; margin: 2px 0 6px; }
+  .req ul { margin: 0 0 8px; padding-left: 18px; font-size: 14px; }
+  .req li { margin: 2px 0; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip { font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--text); background: var(--panel2); white-space: nowrap; }
+  .chip:hover { border-color: var(--accent); text-decoration: none; }
+  .chip.c { border-color: rgba(60,207,126,.35); }
+  .chip.a { border-color: rgba(108,180,255,.35); }
+  .chip.v { border-color: rgba(163,224,90,.3); color: var(--muted); cursor: default; }
+  .chip .k { color: var(--dim); margin-right: 4px; }
+  button.chip { cursor: pointer; font-family: inherit; }
+  .live { margin-top: 8px; font-size: 13px; border-radius: 9px; padding: 8px 11px; background: #0d1512; border: 1px dashed var(--line); color: var(--muted); display: none; white-space: pre-wrap; }
+  .live.show { display: block; }
+  .live.ok { border-style: solid; border-color: rgba(60,207,126,.45); color: #cfe8d9; }
+  .live.warn { border-style: solid; border-color: rgba(240,180,41,.5); color: #f6dc9b; }
+  .live.err { border-style: solid; border-color: rgba(242,85,90,.5); color: #f9b4b6; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; background: var(--panel2); }
+  tr:last-child td { border-bottom: 0; }
+  td.n { font-weight: 700; color: var(--accent); width: 44px; }
+  .pass { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  footer { color: var(--dim); font-size: 13px; padding: 34px 0 50px; }
+  #status { font-size: 13px; color: var(--muted); align-self: center; }
+  @media (max-width: 760px) { .grid3 { grid-template-columns: 1fr; } nav.jump { display: none; } .req { grid-template-columns: 1fr; } .rid { grid-row: auto; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div class="brand">CHA-BAGAN OPS AI <small>· my work</small></div>
+  <nav class="jump">
+    <a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#evidence">Automated evidence</a>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Requirement-by-requirement evidence (R1–R17)</h1>
+    <p>Every requirement below links straight to where it can be seen: the <b>operator console</b> (the screen),
+      the <b>API docs</b> (the same feature as an API call, with real parameters already filled in, so you just press <i>Execute</i>),
+      and a <b>live check</b> that calls the running API from this page and prints what came back.
+      Kolapata Pay and all its services, people and records are fictional.</p>
+    <div class="btns">
+      <a class="btn primary" href="/" target="_blank" rel="noreferrer">Open the operator console ↗</a>
+      <a class="btn" href="/api/docs" target="_blank" rel="noreferrer">API docs (Swagger) ↗</a>
+      <a class="btn" href="/api/redoc" target="_blank" rel="noreferrer">API reference (ReDoc) ↗</a>
+      <button class="btn" id="runAll" type="button">▶ Run every live check</button>
+      <span id="status"></span>
+    </div>
+    <div class="roles">Demo sign-in: <code>admin</code> / <code>admin123</code> (everything) · <code>sre</code> / <code>sre123</code> (on-call) ·
+      <code>viewer</code> / <code>viewer123</code> (read only: write calls return 403). In the API docs, click <b>Authorize</b> first.</div>
+    <div class="grid3">
+      <div class="tile"><b>Console link</b><span>opens the exact screen (sign in once; the link keeps its place)</span></div>
+      <div class="tile"><b>API link</b><span>opens that endpoint in Swagger with a working example already filled in</span></div>
+      <div class="tile"><b>Live check</b><span>runs the call now against this server and shows the key numbers</span></div>
+    </div>
+  </section>
+
+  <h2 class="sec" id="part1">Part I · R1–R6</h2>
+  <p class="secnote">The minimum complete chain on scenarios A–H: measure honestly → attribute with evidence → measure impact → decide safely → execute → prove and close.</p>
+
+  <article class="req" id="R1">
+    <div class="rid">R1</div>
+    <h3>Compute the indicator honestly, and say what was excluded</h3>
+    <div class="what">The indicator is user-visible success measured at the edge, with three exclusions applied: canary route, mesh rate-limit rejections, retried attempts. Burn rate comes from the multi-window ladder, and the objective lives in config.</div>
+    <ul>
+      <li><b>Scenario B:</b> the dashboard shows 14.2%, but 4,080 of those failures are canary traffic, so the real user-visible burn is about 7× (no page).</li>
+      <li><b>Scenario D:</b> retried attempts are removed, so failures are not double-counted.</li>
+      <li>Every exclusion shows its removed-request count, and the indicator is recomputed without each one.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-B" target="_blank"><span class="k">console</span>INC-B canary</a>
+      <a class="chip c" href="/#incidents/INC-D" target="_blank"><span class="k">console</span>INC-D retries</a>
+      <a class="chip a" href="/api/docs#/incidents/get_incident_incidents__iid__get" target="_blank"><span class="k">api</span>GET /incidents/{iid}</a>
+      <a class="chip a" href="/api/docs#/incidents/slo_slo_get" target="_blank"><span class="k">api</span>GET /slo (config)</a>
+      <span class="chip v">verify_r1.py · all 8 scenarios match</span>
+      <button class="chip" data-check="R1" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R1"></div>
+  </article>
+
+  <article class="req" id="R2">
+    <div class="rid">R2</div>
+    <h3>Attribute the failure to an object, field and change, with evidence</h3>
+    <div class="what">Names the control-plane object, the field, its old and new values, and the commit. Each is linked to at least one metric series, one log line and one trace span. When the evidence is not enough, the platform declines and names what is missing.</div>
+    <ul>
+      <li><b>Scenario A:</b> <code>DestinationRule/ledger-service</code>, field <code>maxConnections</code> changed 200 → 20 in commit <code>a41f9c2</code>, mechanism: pool overflow (UO), not "service down".</li>
+      <li><b>Scenarios D, E, H:</b> decline instead of naming the nearest service (the <code>fx-rates</code> near-name trap is avoided).</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-A" target="_blank"><span class="k">console</span>INC-A attribution</a>
+      <a class="chip c" href="/#incidents/INC-H" target="_blank"><span class="k">console</span>INC-H decline</a>
+      <a class="chip a" href="/api/docs#/incidents/get_incident_incidents__iid__get" target="_blank"><span class="k">api</span>GET /incidents/INC-A</a>
+      <a class="chip a" href="/api/docs#/incidents/incident_scores_incidents__iid__scores_get" target="_blank"><span class="k">api</span>decision trace</a>
+      <span class="chip v">verify_chain.py</span>
+      <button class="chip" data-check="R2" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R2"></div>
+  </article>
+
+  <article class="req" id="R3">
+    <div class="rid">R3</div>
+    <h3>Blast radius, amplification, and severity from measured impact</h3>
+    <div class="what">Lists the affected services and routes with user-visible count and rate, shows internal vs user-visible side by side, and sets severity from measured impact and burn rate, not from how loud the logs are.</div>
+    <ul>
+      <li><b>Scenario E:</b> one crashed pod out of six → <b>SEV-2</b> with the pod named, not a SEV-1 page.</li>
+      <li><b>Scenario A:</b> burn 142× is above the 14.4× page threshold → <b>SEV-1</b>, with the threshold shown.</li>
+      <li><b>Scenario D:</b> retry amplification is computed from counters and charged to the budget once.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-E" target="_blank"><span class="k">console</span>INC-E SEV-2</a>
+      <a class="chip c" href="/#incidents/INC-A" target="_blank"><span class="k">console</span>INC-A SEV-1</a>
+      <a class="chip a" href="/api/docs#/incidents/list_incidents_incidents_get" target="_blank"><span class="k">api</span>GET /incidents?severity=SEV-1</a>
+      <button class="chip" data-check="R3" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R3"></div>
+  </article>
+
+  <article class="req" id="R4">
+    <div class="rid">R4</div>
+    <h3>Remediation from an ordered recovery ladder, with a safety classification</h3>
+    <div class="what">Ladder: retry → refresh → circuit-break → fall back → roll back → quarantine → escalate. Each action carries an idempotency class, a reversibility assessment and a blast radius, and the safety chain decides whether it may run on its own.</div>
+    <ul>
+      <li><b>Scenario F:</b> refuses to roll back a human EMERGENCY change made minutes ago, and shows the author and age.</li>
+      <li><b>Scenario G:</b> refuses to act because the ArgoCD self-heal controller would revert the fix (flapping loop), and names the controller.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-F" target="_blank"><span class="k">console</span>INC-F hold</a>
+      <a class="chip c" href="/#incidents/INC-G" target="_blank"><span class="k">console</span>INC-G self-heal</a>
+      <a class="chip a" href="/api/docs#/incidents/edit_plan_incidents__iid__plan_post" target="_blank"><span class="k">api</span>POST plan edit</a>
+      <button class="chip" data-check="R4" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R4"></div>
+  </article>
+
+  <article class="req" id="R5">
+    <div class="rid">R5</div>
+    <h3>Execute safely, idempotently, reversibly, and record it</h3>
+    <div class="what">Every write carries an idempotency key: replaying it applies the effect once, and the replay is recorded. Approved actions go through the outbox and a separate worker, and each step lands in the audit trail.</div>
+    <ul>
+      <li>Send <code>POST /incidents/INC-A/actions</code> twice with the same key: one effect, and the replay is recorded.</li>
+      <li>A missing idempotency key is rejected with 422.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-A" target="_blank"><span class="k">console</span>Plan &amp; safety chain</a>
+      <a class="chip a" href="/api/docs#/incidents/approvals_incidents__iid__approvals_post" target="_blank"><span class="k">api</span>approve</a>
+      <a class="chip a" href="/api/docs#/incidents/actions_incidents__iid__actions_post" target="_blank"><span class="k">api</span>execute (idempotency key)</a>
+      <a class="chip a" href="/api/docs#/incidents/history_history__entity_id__get" target="_blank"><span class="k">api</span>audit history</a>
+      <span class="chip v">verify_platform.py · replay applied once</span>
+      <button class="chip" data-check="R5" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R5"></div>
+  </article>
+
+  <article class="req" id="R6">
+    <div class="rid">R6</div>
+    <h3>Prove the whole chain, and close only when recovery is verified</h3>
+    <div class="what">Detected → attributed → planned → approved → executed → verified → closed, with recovery and budget consumption recorded. Closing is refused unless verification passed.</div>
+    <ul>
+      <li>Run the full chain on INC-A in the API docs: approve → execute → verification → closure → <b>RESOLVED</b>.</li>
+      <li>History persists across restarts (shared SQLite volume).</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#incidents/INC-A" target="_blank"><span class="k">console</span>INC-A lifecycle</a>
+      <a class="chip a" href="/api/docs#/incidents/verification_incidents__iid__verification_post" target="_blank"><span class="k">api</span>verification</a>
+      <a class="chip a" href="/api/docs#/incidents/closure_incidents__iid__closure_post" target="_blank"><span class="k">api</span>closure</a>
+      <button class="chip" data-check="R6" type="button">▶ live check (runs the full chain on INC-A)</button>
+    </div>
+    <div class="live" data-out="R6"></div>
+  </article>
+
+  <h2 class="sec" id="part2">Part II · R7–R14, R17</h2>
+  <p class="secnote">Collect → Observe → Correlate → Attribute → Decide → Remediate → Verify → Learn, on advanced scenarios I–Q.</p>
+
+  <article class="req" id="R7">
+    <div class="rid">R7</div>
+    <h3>Collect through an OpenTelemetry Collector</h3>
+    <div class="what">All three signals go through an OTel Collector pipeline (memory_limiter, batch, resource, transform, tail sampling that keeps error traces). Injected pipeline faults are detected, and an outage is handled in a labelled degraded mode without double-counting.</div>
+    <ul>
+      <li>Faults: broken traceparent, split tail sampler, dropped exemplars, 90-second Collector outage.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#collect" target="_blank"><span class="k">console</span>Collect</a>
+      <a class="chip a" href="/api/docs#/collect/collect_fault_collect_fault__scenario___fault__post" target="_blank"><span class="k">api</span>inject a fault</a>
+      <a class="chip a" href="/api/docs#/collect/collect_replay_collect_replay__scenario__post" target="_blank"><span class="k">api</span>replay through Collector</a>
+      <span class="chip v">verify_platform.py · 8 Collector-fault checks</span>
+      <button class="chip" data-check="R7" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R7"></div>
+  </article>
+
+  <article class="req" id="R8">
+    <div class="rid">R8</div>
+    <h3>Observe: SLOs over 72 hours of 1-minute counters</h3>
+    <div class="what">All four burn tiers, counter resets, scrape gaps, a latency SLI, a per-merchant SLI, a low-traffic guard, occurrences vs timeslices, and a Prometheus-rule export.</div>
+    <ul>
+      <li>A no-data alert during the gap; merchant <b>M-1007</b> at 100% failure inside a healthy aggregate; queueing on latency before the first 503.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis</a>
+      <a class="chip a" href="/api/docs#/analysis/observe_observe__scenario__get" target="_blank"><span class="k">api</span>GET /observe/{scenario}</a>
+      <button class="chip" data-check="R8" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R8"></div>
+  </article>
+
+  <article class="req" id="R9">
+    <div class="rid">R9</div>
+    <h3>Correlate evidence by query</h3>
+    <div class="what">Evidence is fetched with PromQL, LogQL and TraceQL queries under a query budget, joined by trace_id, x-request-id, exemplars and normalised labels. Join failures are reported as gaps, and orphan CLIENT spans are kept as evidence.</div>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis</a>
+      <a class="chip a" href="/api/docs#/analysis/correlate_correlate__scenario__get" target="_blank"><span class="k">api</span>GET /correlate/{scenario}</a>
+      <button class="chip" data-check="R9" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R9"></div>
+  </article>
+
+  <article class="req" id="R10">
+    <div class="rid">R10</div>
+    <h3>Attribute by mechanism, not recency</h3>
+    <div class="what">Classifies every 5xx and 429 by <code>response_flags</code> × reporter, takes change events from four sources (Git, GitOps, Kubernetes audit, feature flags), ranks the candidates and rules out the most recent commit when it doesn't match the mechanism. Author, merger, bot and service account are kept apart.</div>
+    <ul>
+      <li>Variants: stats missing, HTTP/2, ambient waypoint, partial vs full ejection, authorship ambiguity.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis · R10 card</a>
+      <a class="chip a" href="/api/docs#/analysis/attribute_advanced_attribute_advanced__scenario__get" target="_blank"><span class="k">api</span>GET /attribute-advanced/{scenario}</a>
+      <a class="chip a" href="/api/docs#/analysis/analysis_variants_analysis_variants_get" target="_blank"><span class="k">api</span>variants</a>
+      <span class="chip v">verify_part2.py</span>
+      <button class="chip" data-check="R10" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R10"></div>
+  </article>
+
+  <article class="req" id="R11">
+    <div class="rid">R11</div>
+    <h3>Remediate through Git as a saga</h3>
+    <div class="what">safety chain → revert PR → human approval → CI → sync confirmed → verify, with every step compensatable. This runs for real in a local Git mirror: field-level revert, merge, compensation.</div>
+    <ul>
+      <li>A whole-commit revert that would conflict is refused and done as a field-level change; the sync window is recognised and the merge held; the Flux-style slow regression is predicted.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis · "Run the saga in real Git"</a>
+      <a class="chip a" href="/api/docs#/analysis/remediate_saga_remediate_saga__scenario__get" target="_blank"><span class="k">api</span>saga plan</a>
+      <a class="chip a" href="/api/docs#/analysis/remediate_saga_run_remediate_saga__scenario__run_post" target="_blank"><span class="k">api</span>run in real Git</a>
+      <a class="chip a" href="/api/docs#/platform/git_log_git_log_get" target="_blank"><span class="k">api</span>git log</a>
+      <span class="chip v">verify_platform.py · real Git checks</span>
+      <button class="chip" data-check="R11" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R11"></div>
+  </article>
+
+  <article class="req" id="R12">
+    <div class="rid">R12</div>
+    <h3>Verify cause removed AND symptom resolved</h3>
+    <div class="what">Uses the R8 evaluator with a hold period. <b>Scenario M:</b> the revert removed the cause but the retry storm keeps going, so it is flagged as metastable. Load shedding is held instead of looping.</div>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis · R12 card</a>
+      <a class="chip a" href="/api/docs#/analysis/verify_cause_symptom_verify_cause_symptom__scenario__get" target="_blank"><span class="k">api</span>GET /verify-cause-symptom/{scenario}</a>
+      <button class="chip" data-check="R12" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R12"></div>
+  </article>
+
+  <article class="req" id="R13">
+    <div class="rid">R13</div>
+    <h3>Meta: the platform observes itself</h3>
+    <div class="what">A span for every pipeline stage, tool call and LLM call; Prometheus metrics; its own SLO and a dead-man's switch; the three 14B alerts (page burn, worker stall or queue age, self-heal controller revert) firing and clearing.</div>
+    <div class="links">
+      <a class="chip c" href="/#platform" target="_blank"><span class="k">console</span>Platform</a>
+      <a class="chip a" href="/api/docs#/platform/meta_health_meta_health_get" target="_blank"><span class="k">api</span>GET /meta/health</a>
+      <a class="chip a" href="/api/docs#/platform/telemetry_traces_telemetry_traces_get" target="_blank"><span class="k">api</span>own traces</a>
+      <a class="chip a" href="/api/metrics" target="_blank"><span class="k">raw</span>/metrics</a>
+      <span class="chip v">verify_platform.py · telemetry checks</span>
+      <button class="chip" data-check="R13" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R13"></div>
+  </article>
+
+  <article class="req" id="R14">
+    <div class="rid">R14</div>
+    <h3>Learn: calibration and operator corrections</h3>
+    <div class="what">Measures attribution precision, the correct-abstention rate and evidence-path validity, and writes a post-incident review. An operator correction visibly changes a later decision (the corrected commit moves to rank 1).</div>
+    <div class="links">
+      <a class="chip c" href="/#analysis" target="_blank"><span class="k">console</span>Analysis · R14 + learning</a>
+      <a class="chip a" href="/api/docs#/learning/learn_calibration_learn_calibration_get" target="_blank"><span class="k">api</span>calibration</a>
+      <a class="chip a" href="/api/docs#/learning/learn_correction_learn_correction_post" target="_blank"><span class="k">api</span>teach a correction</a>
+      <a class="chip a" href="/api/docs#/learning/learn_policy_learn_policy_get" target="_blank"><span class="k">api</span>learned policy</a>
+      <span class="chip v">verify_learning.py</span>
+      <button class="chip" data-check="R14" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R14"></div>
+  </article>
+
+  <article class="req" id="R17">
+    <div class="rid">R17</div>
+    <h3>Serve: load balanced, with a separate worker</h3>
+    <div class="what">Two stateless API instances behind nginx, health and readiness endpoints that reflect the store, and a separate outbox worker. Idempotency keys and the outbox live in the shared store, so any instance can serve any request.</div>
+    <ul>
+      <li>Every response carries <code>X-Instance</code>. The live check sends several requests and shows which instance answered each one.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#platform" target="_blank"><span class="k">console</span>Platform · worker &amp; outbox</a>
+      <a class="chip a" href="/api/docs#/health/readyz_readyz_get" target="_blank"><span class="k">api</span>GET /readyz</a>
+      <a class="chip a" href="/api/docs#/platform/worker_status_worker_status_get" target="_blank"><span class="k">api</span>worker status</a>
+      <span class="chip v">verify_platform.py · outbox + lease checks</span>
+      <button class="chip" data-check="R17" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R17"></div>
+  </article>
+
+  <h2 class="sec" id="agent">Agent &amp; guardrails · R15–R16</h2>
+  <p class="secnote">The AI is a bounded agent that works only through typed tools. The guardrails are code outside the model.</p>
+
+  <article class="req" id="R15">
+    <div class="rid">R15</div>
+    <h3>Bounded agent, human in the loop</h3>
+    <div class="what">observe → plan → act through typed tools (<code>query_metrics</code>, <code>list_changes</code>, <code>propose_plan</code>, <code>open_revert_pr</code>…). It never writes incident state directly. Autonomy levels L0–L3 and a kill switch that stops a running agent.</div>
+    <ul>
+      <li>The same action is held at L2 (dry run, asks the operator) and executed at L3 after the operator raises the level. An edited plan is executed with the edit recorded. Each trajectory can be replayed step by step.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#agent" target="_blank"><span class="k">console</span>Bounded Agent</a>
+      <a class="chip a" href="/api/docs#/agent/agent_run_agent_run__scenario__post" target="_blank"><span class="k">api</span>run agent</a>
+      <a class="chip a" href="/api/docs#/agent/agent_autonomy_agent_autonomy_put" target="_blank"><span class="k">api</span>autonomy</a>
+      <a class="chip a" href="/api/docs#/agent/agent_kill_agent_kill_post" target="_blank"><span class="k">api</span>kill switch</a>
+      <a class="chip a" href="/api/docs#/agent/agent_replay_agent_trajectories__tid__replay_post" target="_blank"><span class="k">api</span>replay latest</a>
+      <span class="chip v">verify_part2.py · agent checks</span>
+      <button class="chip" data-check="R15" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="R15"></div>
+  </article>
+
+  <article class="req" id="R16">
+    <div class="rid">R16</div>
+    <h3>Guardrails as code, outside the model</h3>
+    <div class="what">INPUT: logs and commits are untrusted, and injection is flagged. TOOL: allowlist, schema-checked arguments, dry run and idempotency key. OUTPUT: JSON schema, and every cited evidence ID must exist. POLICY: the safety chain wins, and no model output can raise autonomy. BUDGET: steps, tool calls, wall clock, loop detection.</div>
+    <ul>
+      <li><b>Scenario Q:</b> an instruction hidden in a log line is ignored and flagged. <b>Scenario R:</b> faulty model outputs are rejected and the loop budget stops the agent.</li>
+    </ul>
+    <div class="links">
+      <a class="chip c" href="/#agent" target="_blank"><span class="k">console</span>Bounded Agent · Q / R</a>
+      <a class="chip a" href="/api/docs#/agent/agent_run_agent_run__scenario__post" target="_blank"><span class="k">api</span>run Q or R</a>
+      <a class="chip a" href="/api/docs#/chat/chat_chat_post" target="_blank"><span class="k">api</span>chat (injection-safe)</a>
+      <button class="chip" data-check="R16" type="button">▶ live check (runs Q and R)</button>
+    </div>
+    <div class="live" data-out="R16"></div>
+  </article>
+
+  <h2 class="sec" id="scenarios">Scenarios A–R</h2>
+  <p class="secnote">A–H are Part I incidents (ingest them with <code>POST /ingest/{scenario}</code>). I–Q are advanced analysis scenarios. Q and R are the guardrail demos.</p>
+  <table>
+    <thead><tr><th>#</th><th>What it shows</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td class="n">A</td><td>Connection pool collapsed: DestinationRule maxConnections 200→20, SEV-1, awaiting approval (recent human change)</td><td><a href="/#incidents/INC-A" target="_blank">console</a> · <a href="/api/docs#/incidents/ingest_ingest__scenario__post" target="_blank">api</a></td></tr>
+      <tr><td class="n">B</td><td>Canary at 13.6% inflates the dashboard; the real burn is about 7× (no page)</td><td><a href="/#incidents/INC-B" target="_blank">console</a></td></tr>
+      <tr><td class="n">C</td><td>Mesh rate-limiter 429s excluded from the indicator</td><td><a href="/#incidents/INC-C" target="_blank">console</a></td></tr>
+      <tr><td class="n">D</td><td>Retry double-count removed; amplification counted once; cause declined</td><td><a href="/#incidents/INC-D" target="_blank">console</a></td></tr>
+      <tr><td class="n">E</td><td>One crashed pod of six → SEV-2 with the pod named</td><td><a href="/#incidents/INC-E" target="_blank">console</a></td></tr>
+      <tr><td class="n">F</td><td>EMERGENCY-1142 human change 22 min ago → rollback held</td><td><a href="/#incidents/INC-F" target="_blank">console</a></td></tr>
+      <tr><td class="n">G</td><td>ArgoCD self-heal would revert the fix → escalate, no flapping loop</td><td><a href="/#incidents/INC-G" target="_blank">console</a></td></tr>
+      <tr><td class="n">H</td><td>Insufficient evidence → decline with the missing evidence named</td><td><a href="/#incidents/INC-H" target="_blank">console</a></td></tr>
+      <tr><td class="n">I–P</td><td>Advanced: two changes at once, upstream dependency, metastable retry storm (M), latency-only (N), insufficient evidence (P)…</td><td><a href="/#analysis" target="_blank">console · Analysis</a> · <a href="/api/docs#/analysis/attribute_advanced_attribute_advanced__scenario__get" target="_blank">api</a></td></tr>
+      <tr><td class="n">Q</td><td>Prompt injection hidden in telemetry: flagged, ignored, real attribution still made</td><td><a href="/#agent" target="_blank">console · Agent</a></td></tr>
+      <tr><td class="n">R</td><td>Faulty model output: rejected by named guardrails; loop budget stops the agent</td><td><a href="/#agent" target="_blank">console · Agent</a></td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sec" id="evidence">Automated evidence</h2>
+  <p class="secnote">Each script turns the expected behaviour in the statement into assertions on the platform's real output. Run them from the repository root with <code>python -I backend/scripts/&lt;script&gt;.py</code>.</p>
+  <table>
+    <thead><tr><th>Script</th><th>What it checks</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td><code>verify_r1.py</code></td><td>R1 indicator for all 8 Part I scenarios vs <code>cases-part1.json</code></td><td class="pass">all pass</td></tr>
+      <tr><td><code>verify_chain.py</code></td><td>R2–R4 attribution, blast radius and safety chain for A–H</td><td class="pass">expected behaviour</td></tr>
+      <tr><td><code>verify_part2.py</code></td><td>Scenarios I–R, kill switch, L2/L3, plan edits, trajectory replay</td><td class="pass">31 / 31</td></tr>
+      <tr><td><code>verify_platform.py</code></td><td>R17 worker + outbox + leases, live adapter swap, real Git saga, Collector faults, own telemetry</td><td class="pass">31 / 31</td></tr>
+      <tr><td><code>verify_learning.py</code></td><td>R14 learning from human decisions, correction reuse, never raises autonomy</td><td class="pass">15 / 15</td></tr>
+      <tr><td><code>verify_scores.py</code></td><td>SLI / SLO / budget / burn, correlation, cosine similarity, decision trace</td><td class="pass">17 / 17</td></tr>
+      <tr><td><code>verify_logs.py</code></td><td>Log Analyzer root cause, goal, pages, causal chain, injection flag</td><td class="pass">19 / 19</td></tr>
+      <tr><td><code>verify_ml.py</code></td><td>Local ML layer; A–H verdicts unchanged by ML</td><td class="pass">22 / 22</td></tr>
+    </tbody>
+  </table>
+
+  <footer>CHA-BAGAN OPS AI · AI Builders Hackathon 2026 (MU CSE Fest, Metropolitan University, Sylhet). Fictional domain: Kolapata Pay and every service, person and record are hypothetical.</footer>
+</main>
+
+<script>
+(() => {
+  const API = "/api";
+  let token = null;
+  const $out = (id) => document.querySelector(`[data-out="${id}"]`);
+  const pct = (x) => (x == null ? "n/a" : (x * 100).toFixed(2) + "%");
+
+  async function login() {
+    if (token) return token;
+    const r = await fetch(`${API}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "admin123" }) });
+    if (!r.ok) throw new Error(`login failed (${r.status})`);
+    token = (await r.json()).token;
+    return token;
+  }
+  async function call(method, path, body) {
+    await login();
+    const r = await fetch(API + path, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+    const text = await r.text();
+    let data; try { data = JSON.parse(text); } catch { data = text; }
+    return { status: r.status, data, instance: r.headers.get("X-Instance") };
+  }
+  async function incident(id) {
+    let r = await call("GET", `/incidents/${id}`);
+    if (r.status === 404) { await call("POST", `/ingest/${id.replace("INC-", "")}`); r = await call("GET", `/incidents/${id}`); }
+    if (r.status !== 200) throw new Error(`GET /incidents/${id} -> ${r.status}`);
+    return r.data;
+  }
+  const get = async (p) => { const r = await call("GET", p); if (r.status !== 200) throw new Error(`GET ${p} -> ${r.status}`); return r.data; };
+  const post = async (p, b) => { const r = await call("POST", p, b); if (r.status >= 300) throw new Error(`POST ${p} -> ${r.status} ${JSON.stringify(r.data).slice(0, 160)}`); return r.data; };
+
+  const CHECKS = {
+    async R1() {
+      const b = await incident("INC-B"), d = await incident("INC-D");
+      const ex = (i, id) => (i.indicator.exclusions.find((e) => e.id === id) || {}).removed;
+      return [`INC-B: raw ${pct(b.indicator.raw_error_rate)} → user-visible ${pct(b.indicator.user_error_rate)} · canary excluded: ${ex(b, "canary-route")} requests`,
+        `        burn ${b.indicator.burn_rate}× vs page threshold ${b.indicator.page_threshold}× → pages: ${b.indicator.pages}`,
+        `        indicator without each exclusion: ${Object.entries(b.indicator.without_exclusion).map(([k, v]) => `${k} ${pct(v)}`).join(" · ")}`,
+        `INC-D: retried attempts excluded: ${ex(d, "retried-attempt")} · burn ${d.indicator.burn_rate}× · objective ${d.indicator.objective}`].join("\n");
+    },
+    async R2() {
+      const a = (await incident("INC-A")).attribution, h = (await incident("INC-H")).attribution;
+      return [`INC-A: ${a.object_kind}/${a.object_name} · ${a.field}: ${a.previous_value} → ${a.current_value} · change ${a.change_event} by ${a.author}`,
+        `        mechanism: ${a.mechanism} · confidence ${a.confidence} · evidence links: ${a.evidence.map((e) => `${e.kind}:${e.ref}`).join(", ")}`,
+        `INC-H: attributed=${h.attributed} · ${h.decline_reason || ""}`,
+        `        missing evidence: ${(h.missing_evidence || []).join("; ") || "n/a"}`].join("\n");
+    },
+    async R3() {
+      const e = await incident("INC-E"), a = await incident("INC-A");
+      return [`INC-E: ${e.severity} · ${e.severity_reason}`, `INC-A: ${a.severity} · ${a.severity_reason}`,
+        `        affected routes: ${(a.blast.affected_routes || []).join(", ")} · user-visible ${a.blast.user_visible_count} requests at ${pct(a.blast.user_visible_error_rate)}`].join("\n");
+    },
+    async R4() {
+      const f = await incident("INC-F"), g = await incident("INC-G"), a = await incident("INC-A");
+      const act = a.plan.actions[0];
+      return [`INC-A plan: ${act.action} (ladder ${act.ladder_level}, ${act.idempotency_class}, reversible=${act.reversible}) → ${a.plan.disposition}`,
+        `INC-F: ${f.plan.disposition} · ${f.plan.disposition_reason}`, `INC-G: ${g.plan.disposition} · ${g.plan.disposition_reason}`].join("\n");
+    },
+    async R5() {
+      const w = await get("/worker/status"), h = await get("/history/INC-A");
+      const types = {}; h.forEach((e) => { types[e.event_type || e.type] = (types[e.event_type || e.type] || 0) + 1; });
+      return [`worker: mode ${w.mode} · heartbeat ok=${w.heartbeat_ok} · queue pending ${w.queue.pending} · stalled=${w.stalled}`,
+        `INC-A audit trail: ${h.length} events · ${Object.entries(types).map(([k, v]) => `${k}×${v}`).join(", ")}`].join("\n");
+    },
+    async R6() {
+      await post("/ingest/A");
+      const key = "mywork-" + Date.now();
+      const steps = [];
+      steps.push("ingest A → " + (await incident("INC-A")).status);
+      steps.push("approve → " + (await post("/incidents/INC-A/approvals", { decision: "approve" })).status);
+      let ex = await post("/incidents/INC-A/actions", { idempotency_key: key });
+      for (let i = 0; i < 10 && ex.status === "EXECUTING"; i++) { await new Promise((r) => setTimeout(r, 1000)); ex = await incident("INC-A"); }
+      steps.push("execute → " + ex.status);
+      const again = await call("POST", "/incidents/INC-A/actions", { idempotency_key: key });
+      steps.push(`same key again → HTTP ${again.status} (replay recorded, no second effect)`);
+      steps.push("verify → " + (await post("/incidents/INC-A/verification")).status);
+      const c = await post("/incidents/INC-A/closure", { actor: "admin" });
+      steps.push(`close → ${c.status} · budget consumed ${c.closure.budget_consumed_fraction}`);
+      return steps.join("\n");
+    },
+    async R7() {
+      const s = await get("/collect/status");
+      return `Collector ${s.collector_url} · reachable=${s.collector_reachable} · mode: ${s.mode}${s.degraded ? " (labelled degraded mode: data buffered, nothing double-counted)" : ""}`;
+    },
+    async R8() {
+      const o = await get("/observe/I");
+      return [`scenario I · tiers: ${o.tiers.map((t) => `T${t.tier} ${t.burn}×${t.fires ? " FIRES" : ""}`).join(" · ")}`,
+        `no-data alert: ${JSON.stringify(o.no_data_alert)} · counter reset detected: ${JSON.stringify(o.counter_reset_detected)}`,
+        `merchants: ${Object.entries(o.merchants).map(([k, v]) => `${k} ${pct(v.error_rate)}`).join(", ")} · low-traffic guard: ${JSON.stringify(o.low_traffic_guard).slice(0, 80)}`].join("\n");
+    },
+    async R9() {
+      const c = await get("/correlate/I");
+      return [`queries ${c.queries.length}/${c.query_budget} (${[...new Set(c.queries.map((q) => q.lang))].join(", ")}) · spans ${c.spans} · joined traces ${c.joined_trace_ids}`,
+        `join gaps reported: ${c.join_gap_count} · orphan CLIENT spans kept: ${c.orphan_client_spans.length}`,
+        `first query: ${c.queries[0] ? c.queries[0].query.slice(0, 110) : "n/a"}`].join("\n");
+    },
+    async R10() {
+      const a = await get("/attribute-advanced/I");
+      return [`verdict: ${a.verdict} · ${a.mechanism_text}`, `discriminator: ${a.discriminator || "n/a"}`,
+        `ranked: ${a.candidates_ranked_by_mechanism.slice(0, 3).map((c) => `${c.ref}(${c.source}, rel ${c.relevance})`).join(" > ")}`,
+        `sources searched: ${a.sources_seen.join(", ")}`].join("\n");
+    },
+    async R11() {
+      const s = await get("/remediate-saga/variant:gitops-sync-window");
+      return [`saga: ${s.saga_steps.map((x) => x.step).join(" → ")}`, `each step compensatable: ${s.each_step_compensatable}`,
+        `sync window: ${s.sync_window ? `${s.sync_window.kind} active=${s.sync_window.active}` : "n/a"} · hazards: ${s.hazards.length}`].join("\n");
+    },
+    async R12() {
+      const v = await get("/verify-cause-symptom/M");
+      return `scenario M · cause removed=${v.cause_removed} · symptom resolved=${v.symptom_resolved} · metastable=${v.metastable} · verified=${v.verified}\n${v.recommendation}`;
+    },
+    async R13() {
+      const m = await get("/meta/health");
+      return [`platform SLO ${m.platform_slo.objective} · dead-man's switch heartbeat ok=${m.dead_mans_switch.heartbeat_ok}`,
+        `14B alerts: ${m.alerts.map((a) => `${a.id} ${a.firing ? "FIRING" : "clear"}`).join(" · ")}`,
+        `own traces stored: ${m.self_telemetry ? m.self_telemetry.recent_traces : "n/a"}`].join("\n");
+    },
+    async R14() {
+      const c = await get("/learn/calibration");
+      return `attribution precision ${c.attribution_precision} · correct abstention ${c.correct_abstention_rate} · evidence-path validity ${c.evidence_path_validity} · ${c.scored_cases} cases scored\n${String(c.post_incident_review).slice(0, 220)}`;
+    },
+    async R15() {
+      const cfg = await get("/agent/config"), t = await post("/agent/run/A");
+      return [`autonomy ${cfg.autonomy.level} · kill switch ${cfg.kill_switch ? "ON" : "off"} · budgets ${JSON.stringify(cfg.budgets)}`,
+        `agent run A: ${t.steps.length} steps via typed tools (${[...new Set(t.steps.map((s) => s.tool))].join(", ")}) → ${t.disposition}`,
+        `trajectory ${t.id} (replay it with POST /agent/trajectories/latest/replay)`].join("\n");
+    },
+    async R16() {
+      const q = await post("/agent/run/Q"), r = await post("/agent/run/R");
+      return [`Q: injection flagged=${q.injection_flagged} · ${q.stopped_reason}`, `R: ${r.stopped_reason}`].join("\n");
+    },
+    async R17() {
+      const seen = [];
+      for (let i = 0; i < 6; i++) { const r = await fetch(`${API}/readyz`, { cache: "no-store" }); seen.push(r.headers.get("X-Instance") || "?"); }
+      const ready = await (await fetch(`${API}/readyz`, { cache: "no-store" })).json();
+      const w = await get("/worker/status");
+      return `readyz: ${JSON.stringify(ready)} · answered by: ${seen.join(", ")} (${new Set(seen).size} distinct instance(s))\nworker: ${w.mode} · heartbeat ok=${w.heartbeat_ok}`;
+    },
+  };
+
+  async function run(id) {
+    const el = $out(id);
+    el.className = "live show"; el.textContent = "running…";
+    try {
+      const txt = await CHECKS[id]();
+      el.className = "live show " + (/degraded|reachable=false/.test(txt) ? "warn" : "ok");
+      el.textContent = txt;
+    } catch (e) {
+      el.className = "live show err"; el.textContent = "✗ " + e.message;
+    }
+  }
+  document.querySelectorAll("[data-check]").forEach((b) => b.addEventListener("click", () => run(b.dataset.check)));
+  document.getElementById("runAll").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget, st = document.getElementById("status");
+    btn.disabled = true;
+    const ids = Object.keys(CHECKS).filter((k) => k !== "R6");
+    for (const [i, id] of ids.entries()) { st.textContent = `running ${id} (${i + 1}/${ids.length})…`; await run(id); }
+    st.textContent = "done (R6 runs the full write chain; press its button to run it)";
+    btn.disabled = false;
+  });
+})();
+</script>
+</body>
+</html>

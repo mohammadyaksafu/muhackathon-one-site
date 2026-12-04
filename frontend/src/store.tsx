@@ -20,9 +20,26 @@ interface AppCtx {
 const Ctx = createContext<AppCtx>(null as unknown as AppCtx);
 export const useApp = () => useContext(Ctx);
 
+const VIEWS: View[] = ["dashboard", "incidents", "simulator", "logs", "agent", "collect", "analysis", "platform"];
+
+// Deep links for reviewers: #analysis, #platform, #incidents/INC-A ... (used by /mywork/).
+function readHash(): { view: View; id: string | null } {
+  const [v, id] = window.location.hash.replace(/^#\/?/, "").split("/");
+  return (VIEWS as string[]).includes(v) ? { view: v as View, id: id ? decodeURIComponent(id) : null } : { view: "dashboard", id: null };
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [view, setView] = useState<View>("dashboard");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [view, setViewState] = useState<View>(() => readHash().view);
+  const [selected, setSelected] = useState<string | null>(() => readHash().id);
+  const setView = useCallback((v: View) => {
+    setViewState(v);
+    if (window.location.hash !== `#${v}`) window.history.replaceState(null, "", `#${v}`);
+  }, []);
+  useEffect(() => {
+    const onHash = () => { const h = readHash(); setViewState(h.view); if (h.id) setSelected(h.id); };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [catalog, setCatalog] = useState<ScenarioInfo[]>([]);
   const [chat, setChat] = useState<AppCtx["chat"]>({ open: false, incidentId: null });

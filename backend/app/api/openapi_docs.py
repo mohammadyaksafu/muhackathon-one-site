@@ -61,6 +61,7 @@ TAGS = [
 
 SWAGGER_PARAMS = {
     "persistAuthorization": True,
+    "deepLinking": True,   # /api/docs#/tag/operationId opens that endpoint (links from /mywork/)
     "tryItOutEnabled": True,
     "displayRequestDuration": True,
     "docExpansion": "list",
