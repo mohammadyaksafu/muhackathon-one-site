@@ -9,6 +9,7 @@ import { AppProvider, useApp, type View } from "../store";
 import { LogoFull, LogoMark } from "../components/Logo";
 import ChatPanel from "../components/ChatPanel";
 import { useToast } from "../ui";
+import { LangToggle, useT } from "../i18n";
 import Dashboard from "./Dashboard";
 import Incidents from "./Incidents";
 import Simulator from "./Simulator";
@@ -36,6 +37,7 @@ export default function Console() {
 function ShellInner() {
   const { user, logout } = useAuth();
   const toast = useToast();
+  const t = useT();
   const { view, setView, incidents, openChat, chat } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(new Date());
@@ -57,18 +59,18 @@ function ShellInner() {
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3">
           {groups.map((g) => (
             <div key={g}>
-              {!collapsed && <div className="label mb-1.5 px-3">{g}</div>}
+              {!collapsed && <div className="label mb-1.5 px-3">{t(g)}</div>}
               <div className="space-y-0.5">
                 {NAV.filter((n) => n.group === g).map((n) => {
                   const on = view === n.id;
                   const badge = n.id === "incidents" ? open : 0;
                   return (
-                    <button key={n.id} onClick={() => setView(n.id)} className={`side-item ${collapsed ? "justify-center px-0" : ""}`} title={n.label}>
+                    <button key={n.id} onClick={() => setView(n.id)} className={`side-item ${collapsed ? "justify-center px-0" : ""}`} title={t(n.label)}>
                       {on && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-xl bg-gradient-to-r from-accent/20 to-accent/5 ring-1 ring-accent/30"
                         transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
                       {on && <motion.span layoutId="side-bar" className="absolute -left-3 top-2 bottom-2 w-1 rounded-r-full bg-accent-soft" />}
                       <span className={`relative ${on ? "text-accent-soft" : ""}`}>{n.icon}</span>
-                      {!collapsed && <span className={`relative flex-1 text-left ${on ? "text-white" : ""}`}>{n.label}</span>}
+                      {!collapsed && <span className={`relative flex-1 text-left ${on ? "text-white" : ""}`}>{t(n.label)}</span>}
                       {!collapsed && badge > 0 && <span className="relative rounded-full bg-sev1/15 px-2 py-0.5 text-[10px] font-bold text-sev1">{badge}</span>}
                     </button>
                   );
@@ -80,10 +82,10 @@ function ShellInner() {
 
         {!collapsed && (
           <div className="mx-3 mb-3 overflow-hidden rounded-2xl border border-accent/25 bg-gradient-to-br from-accent/15 via-ink-850 to-ink-850 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white"><Sparkles size={15} className="text-accent-soft" /> Ask CHA-BAGAN</div>
-            <p className="mt-1 text-[11.5px] leading-snug text-slate-400">Ask the AI why an incident happened, what was ruled out, and what's safe to do.</p>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white"><Sparkles size={15} className="text-accent-soft" /> {t("Ask CHA-BAGAN")}</div>
+            <p className="mt-1 text-[11.5px] leading-snug text-slate-400">{t("Ask the AI why an incident happened, what was ruled out, and what's safe to do.")}</p>
             <button className="btn btn-primary sheen-hover mt-3 w-full py-1.5 text-xs" onClick={() => openChat(null)}>
-              <MessageSquareText size={14} /> Open assistant
+              <MessageSquareText size={14} /> {t("Open assistant")}
             </button>
           </div>
         )}
@@ -100,12 +102,12 @@ function ShellInner() {
               </div>
             )}
             {!collapsed && (
-              <a className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-white" title="API docs (Swagger): try every endpoint"
+              <a className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-white" title={t("API docs (Swagger): try every endpoint")}
                 href="/api/docs" target="_blank" rel="noreferrer"><BookOpen size={16} /></a>
             )}
             {!collapsed && (
-              <button className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-sev1" title="Sign out"
-                onClick={() => { logout(); toast("info", "Signed out"); }}><LogOut size={16} /></button>
+              <button className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-sev1" title={t("Sign out")}
+                onClick={() => { logout(); toast("info", t("Signed out")); }}><LogOut size={16} /></button>
             )}
           </div>
         </div>
@@ -120,18 +122,19 @@ function ShellInner() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="z-20 flex h-16 shrink-0 items-center gap-4 border-b border-line/70 bg-ink-900/60 px-6 backdrop-blur-xl">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[11px] text-slate-500"><span>Console</span><span>/</span><span className="text-slate-300">{cur.label}</span></div>
-            <div className="truncate text-xs text-slate-500">{cur.desc}</div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-500"><span>{t("Console")}</span><span>/</span><span className="text-slate-300">{t(cur.label)}</span></div>
+            <div className="truncate text-xs text-slate-500">{t(cur.desc)}</div>
           </div>
           <div className="ml-auto flex items-center gap-2.5">
             <StatusPill icon={<ShieldAlert size={13} />} label="SEV-1" value={sev1} tone={sev1 ? "bad" : "ok"} />
-            <StatusPill icon={<Activity size={13} />} label="open" value={open} tone={open ? "warn" : "ok"} />
-            <StatusPill icon={<Siren size={13} />} label="awaiting approval" value={awaiting} tone={awaiting ? "warn" : "ok"} />
+            <StatusPill icon={<Activity size={13} />} label={t("open")} value={open} tone={open ? "warn" : "ok"} />
+            <StatusPill icon={<Siren size={13} />} label={t("awaiting approval")} value={awaiting} tone={awaiting ? "warn" : "ok"} />
             <div className="hidden items-center gap-2 rounded-lg border border-line bg-ink-850/70 px-3 py-1.5 text-xs text-slate-400 lg:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-good animate-pulse2" /> live ·
+              <span className="h-1.5 w-1.5 rounded-full bg-good animate-pulse2" /> {t("live")} ·
               <span className="font-mono text-slate-300">{now.toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka" })} BST</span>
             </div>
-            <button className="btn btn-primary sheen-hover py-1.5" onClick={() => openChat(null)}><Sparkles size={14} /> Ask AI</button>
+            <LangToggle />
+            <button className="btn btn-primary sheen-hover py-1.5" onClick={() => openChat(null)}><Sparkles size={14} /> {t("Ask AI")}</button>
           </div>
         </header>
 
@@ -157,7 +160,7 @@ function ShellInner() {
       <AnimatePresence>{chat.open && <ChatPanel key="chat" />}</AnimatePresence>
       {!chat.open && (
         <motion.button initial={{ scale: 0 }} animate={{ scale: 1 }} whileHover={{ scale: 1.06 }} whileTap={{ scale: 0.95 }}
-          onClick={() => openChat(null)} title="Ask CHA-BAGAN"
+          onClick={() => openChat(null)} title={t("Ask CHA-BAGAN")}
           className="fixed bottom-6 right-6 z-40 grid h-14 w-14 place-items-center rounded-2xl bg-accent-grad text-white shadow-glow">
           <MessageSquareText size={22} />
           <span className="absolute -right-1 -top-1 h-3.5 w-3.5 rounded-full border-2 border-ink-950 bg-good animate-ring" />

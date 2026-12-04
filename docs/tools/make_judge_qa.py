@@ -375,6 +375,22 @@ QA("What is the agent's workflow?",
     "<b>Gate</b>: safety chain + autonomy level decide.",
     "<b>Act or ask</b>: L2 dry run and ask the operator; L3 dry run, check hourly budget, then the real write with an idempotency key.",
     "<b>Record</b>: every step (tool, args, result, tokens, decision) into a trajectory that can be replayed step by step."])
+QA("Does the LLM really choose the agent's steps?",
+   "<b>Yes, when the planner is LLM.</b> The agent loop asks the model (OpenAI or Anthropic native tool calling, one tool per turn, "
+   "<i>tool_choice=required</i>) which allowlisted tool to call next and why; the code runs it under the guardrails and sends the result back. "
+   "The model only <b>chooses and explains</b>: every number still comes from the deterministic core. A guardrail refusal (tool not allowlisted, "
+   "conclusion before evidence, a different action than the ladder picked, a write without L3 + dry run) is shown as a red step and fed back, so "
+   "the model must choose again. If the model times out or answers without a tool, the run switches to the <b>rules planner</b> mid-run and says so. "
+   "Code: <font face='Mono'>app/agent.py</font> (loop, guardrails, RulesPlanner) and <font face='Mono'>app/adapters/planner/llm.py</font>.")
+QA("How can I watch the agent work?",
+   ["<b>Bounded Agent page → Live agent run</b>: pick a scenario, LLM / rules / auto, and a pace. Steps appear one by one with the model's own "
+    "reason, the result, the guard labels and budget bars (steps, tool calls, real provider tokens). <b>Stop</b> flips the kill switch mid-run.",
+    "Live runs start with <font face='Mono'>POST /agent/runs</font> (background thread) and stream with <font face='Mono'>GET /agent/runs/{id}/stream</font> "
+    "(Server-Sent Events). Each step is written to the shared store first, so either API instance behind the load balancer can stream it.",
+    "When the run ends its proposal is attached to the incident (<font face='Mono'>GET /incidents/{id}/agent</font>); the operator approves through the "
+    "normal path and the worker executes it exactly once. <b>Run agent on this incident</b> on any incident starts it.",
+    "Six one-click demos: happy path (A at L2), controller conflict (G), prompt injection (Q), faulty model (R), kill mid-run, L3 with the hourly budget.",
+    "An LLM run is <b>replayed from its recorded choices</b> without calling the model, and must meet the same guard decisions."])
 QA("What do the autonomy levels mean?",
    "<b>L0</b> observe only · <b>L1</b> propose, a human decides · <b>L2</b> dry run and ask · <b>L3</b> execute within policy. Default L1. The same "
    "roll_back is held at L2 and executed at L3 after the operator raises the level. The <b>kill switch</b> drops every incident to L0. No model output "

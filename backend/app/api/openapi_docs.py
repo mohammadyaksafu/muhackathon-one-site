@@ -175,6 +175,8 @@ StatusQ = Annotated[str | None, Query(
     description="Filter by lifecycle status, e.g. `AWAITING_APPROVAL`, `VERIFYING`, `RESOLVED`, `ESCALATED`, `NEEDS_REVIEW`.")]
 SeverityQ = Annotated[str | None, Query(description="Filter by severity, `SEV-1`, `SEV-2` or `SEV-3`.")]
 ServiceQ = Annotated[str | None, Query(description="Filter by service, e.g. `payments-api`.")]
+PlannerQ = Annotated[str, Query(pattern="^(auto|llm|rules)$",
+    description="Who chooses the tools: rules (deterministic), llm (the model, via tool calling) or auto (llm when configured).")]
 PaceQ = Annotated[int, Query(ge=0, le=1500, description="Delay between agent steps in ms (0 = as fast as possible).")]
 LimitQ = Annotated[int, Query(ge=1, le=100, description="Number of recent traces to return.")]
 ObjectiveQ = Annotated[float | None, Query(gt=0.5, lt=1.0, description="Objective to evaluate, e.g. `0.99` (default: the configured one).",
@@ -355,3 +357,12 @@ def install(app: FastAPI) -> None:
         return get_redoc_html(openapi_url=f"{pre}/openapi.json", title=f"{app.title} - ReDoc",
                               redoc_js_url=f"{pre}/docs-static/redoc.standalone.js",
                               redoc_favicon_url=FAVICON, with_google_fonts=False)
+
+
+LIVE_RUN = {
+    "llm": {"summary": "LLM planner, scenario A, 600 ms between steps",
+            "value": {"scenario": "A", "planner": "llm", "pace_ms": 600}},
+    "rules": {"summary": "Rules planner, scenario G (controller conflict)",
+              "value": {"scenario": "G", "planner": "rules", "pace_ms": 800}},
+    "auto": {"summary": "auto: LLM when configured, otherwise rules", "value": {"scenario": "B", "planner": "auto"}},
+}

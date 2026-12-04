@@ -83,6 +83,35 @@ export const api = {
   agentScenarios: () => req<string[]>("GET", "/agent/scenarios"),
   agentConfig: () => req<any>("GET", "/agent/config"),
   agentRun: (s: string, paceMs = 0) => req<any>("POST", `/agent/run/${s}${paceMs ? `?pace_ms=${paceMs}` : ""}`),
+  // live run: start in the background, then follow it with Server-Sent Events
+  agentStart: (scenario: string, planner: string, paceMs: number) =>
+    req<any>("POST", "/agent/runs", { scenario, planner, pace_ms: paceMs }),
+  incidentAgent: (id: string) => req<any>("GET", `/incidents/${id}/agent`),
+  agentStream: async (id: string, on: (event: string, data: any) => void, signal?: AbortSignal) => {
+    const headers: Record<string, string> = {};
+    const tok = getToken();
+    if (tok) headers["Authorization"] = `Bearer ${tok}`;
+    const res = await fetch(`${BASE}/agent/runs/${id}/stream`, { headers, signal });
+    if (!res.ok || !res.body) throw new Error(`stream failed: ${res.status}`);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let k: number;
+      while ((k = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
+        let ev = "message", data = "";
+        for (const line of chunk.split("\n")) {
+          if (line.startsWith("event:")) ev = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (data) { try { on(ev, JSON.parse(data)); } catch { /* ignore a partial frame */ } }
+      }
+    }
+  },
   agentAutonomy: (level: string) => req<any>("PUT", "/agent/autonomy", { level }),
   trajectories: () => req<any[]>("GET", "/agent/trajectories"),
   trajectory: (id: string) => req<any>("GET", `/agent/trajectories/${id}`),

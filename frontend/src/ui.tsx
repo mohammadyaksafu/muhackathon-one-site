@@ -1,5 +1,6 @@
 import { animate, motion, useMotionValue, useTransform } from "framer-motion";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useT } from "./i18n";
 
 export const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 && x > 0 ? 3 : 2)}%`;
 
@@ -20,14 +21,17 @@ const STATUS: Record<string, string> = {
   RESOLVED: "text-good", ESCALATED: "text-sev1", AWAITING_APPROVAL: "text-sev2",
   EXECUTING: "text-accent-soft", VERIFYING: "text-sev3", DETECTED: "text-slate-300",
 };
-export const StatusTag = ({ s }: { s: string }) => (
-  <span className={`text-[11px] font-semibold tracking-wide ${STATUS[s] ?? "text-slate-400"}`}>{s.replace(/_/g, " ")}</span>
-);
+export const StatusTag = ({ s }: { s: string }) => {
+  const t = useT();
+  const tr = t(s);
+  return <span className={`text-[11px] font-semibold tracking-wide ${STATUS[s] ?? "text-slate-400"}`}>{tr === s ? s.replace(/_/g, " ") : tr}</span>;
+};
 
 /* ---------- card with entrance ---------- */
 export function Card({ title, icon, children, right, i = 0, className = "", hover = true, subtitle }:
   { title?: string; icon?: ReactNode; children: ReactNode; right?: ReactNode; i?: number;
     className?: string; hover?: boolean; subtitle?: string }) {
+  const t = useT();
   return (
     <motion.div className={`card ${hover ? "card-hover" : ""} ${className}`} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] }}>
@@ -36,8 +40,8 @@ export function Card({ title, icon, children, right, i = 0, className = "", hove
           <div className="flex items-center gap-2.5">
             {icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent/10 text-accent-soft ring-1 ring-accent/20">{icon}</span>}
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
-              {subtitle && <p className="text-[11px] text-slate-500">{subtitle}</p>}
+              <h3 className="text-sm font-semibold text-slate-100">{t(title)}</h3>
+              {subtitle && <p className="text-[11px] text-slate-500">{t(subtitle)}</p>}
             </div>
           </div>
           {right}
@@ -50,13 +54,14 @@ export function Card({ title, icon, children, right, i = 0, className = "", hove
 
 /* ---------- page header ---------- */
 export function PageHeader({ icon, title, subtitle, right }: { icon: ReactNode; title: string; subtitle?: string; right?: ReactNode }) {
+  const t = useT();
   return (
     <motion.div className="mb-6 flex flex-wrap items-end justify-between gap-4" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
       <div className="flex items-center gap-3.5">
         <div className="grid h-11 w-11 place-items-center rounded-2xl bg-accent-grad text-white shadow-glow">{icon}</div>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">{title}</h1>
-          {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+          <h1 className="text-2xl font-bold tracking-tight text-white">{t(title)}</h1>
+          {subtitle && <p className="text-sm text-slate-500">{t(subtitle)}</p>}
         </div>
       </div>
       {right}
@@ -71,6 +76,7 @@ const TONE: Record<string, string> = {
 };
 export function Kpi({ label, value, icon, tone = "violet", hint, i = 0, onClick }:
   { label: string; value: number; icon: ReactNode; tone?: keyof typeof TONE | string; hint?: string; i?: number; onClick?: () => void }) {
+  const t = useT();
   return (
     <motion.button type="button" onClick={onClick} disabled={!onClick}
       className="card card-hover group overflow-hidden text-left disabled:cursor-default"
@@ -78,9 +84,9 @@ export function Kpi({ label, value, icon, tone = "violet", hint, i = 0, onClick 
       transition={{ duration: 0.45, delay: i * 0.06, ease: [0.22, 1, 0.36, 1] }}>
       <div className="flex items-start justify-between">
         <div>
-          <div className="label">{label}</div>
+          <div className="label">{t(label)}</div>
           <div className="mt-2 text-3xl font-extrabold tracking-tight text-white"><CountUp value={value} /></div>
-          {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
+          {hint && <div className="mt-1 text-xs text-slate-500">{t(hint)}</div>}
         </div>
         <div className={`kpi-icon ${TONE[tone] ?? TONE.violet}`}>{icon}</div>
       </div>
@@ -93,6 +99,7 @@ export function Kpi({ label, value, icon, tone = "violet", hint, i = 0, onClick 
 export const WORKFLOW = ["Collect", "Observe", "Correlate", "Attribute", "Decide", "Remediate", "Verify", "Learn"] as const;
 export function WorkflowRail({ active, done, failedAt, compact = false }:
   { active: number; done: number; failedAt?: number | null; compact?: boolean }) {
+  const t = useT();
   return (
     <div className="relative">
       <div className="absolute left-0 right-0 top-[18px] h-[3px] rounded-full bg-ink-700" />
@@ -111,7 +118,7 @@ export function WorkflowRail({ active, done, failedAt, compact = false }:
                 transition={{ repeat: isNow ? Infinity : 0, duration: 1.6 }}>
                 {failed ? "!" : isDone ? "✓" : k + 1}
               </motion.div>
-              {!compact && <span className={`text-[10.5px] font-medium ${isDone || isNow ? "text-slate-200" : "text-slate-600"}`}>{s}</span>}
+              {!compact && <span className={`text-[10.5px] font-medium ${isDone || isNow ? "text-slate-200" : "text-slate-600"}`}>{t(s)}</span>}
             </div>
           );
         })}
@@ -137,10 +144,11 @@ export function CountUp({ value, decimals = 0, suffix = "", className = "" }:
 }
 
 export function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: "bad" | "good" | "neutral" }) {
+  const t = useT();
   const c = tone === "bad" ? "text-sev1" : tone === "good" ? "text-good" : "text-slate-100";
   return (
     <div>
-      <div className="label">{label}</div>
+      <div className="label">{t(label)}</div>
       <div className={`mt-0.5 text-2xl font-bold tracking-tight ${c}`}>{value}</div>
     </div>
   );
@@ -148,12 +156,13 @@ export function Stat({ label, value, tone }: { label: string; value: ReactNode; 
 
 /* ---------- burn-rate meter ---------- */
 export function BurnMeter({ burn, threshold }: { burn: number; threshold: number }) {
+  const t = useT();
   const ratio = Math.min(burn / (threshold * 1.2), 1);
   const over = burn >= threshold;
   return (
     <div className="w-full">
       <div className="mb-1 flex items-baseline justify-between">
-        <span className="label">burn rate</span>
+        <span className="label">{t("burn rate")}</span>
         <span className={`font-mono text-sm font-bold ${over ? "text-sev1" : "text-good"}`}>
           <CountUp value={burn} decimals={burn < 10 ? 1 : 0} suffix="×" />
         </span>
@@ -176,6 +185,7 @@ const SHORT: Record<string, string> = {
   RESOLVED: "Resolved", ESCALATED: "Escalated",
 };
 export function Pipeline({ status }: { status: string }) {
+  const t = useT();
   const idx = Math.max(0, STAGES.indexOf(status === "ATTRIBUTED" ? "ATTRIBUTING" :
     status === "NEEDS_REVIEW" ? "ATTRIBUTING" : status === "ESCALATED" ? "PLANNING" : status));
   const stages = ["Observe", "Attribute", "Decide", "Remediate", "Verify"];
@@ -191,7 +201,7 @@ export function Pipeline({ status }: { status: string }) {
               <motion.div
                 className={`h-2.5 w-2.5 rounded-full ${done ? "bg-accent" : now ? "bg-accent-soft" : "bg-ink-600"}`}
                 animate={now ? { scale: [1, 1.35, 1] } : {}} transition={{ repeat: Infinity, duration: 1.8 }} />
-              <span className={`text-[9px] ${done || now ? "text-slate-300" : "text-slate-600"}`}>{s}</span>
+              <span className={`text-[9px] ${done || now ? "text-slate-300" : "text-slate-600"}`}>{t(s)}</span>
             </div>
             {k < stages.length - 1 && <div className={`h-px flex-1 ${k < active ? "bg-accent/60" : "bg-ink-600"}`} />}
           </div>

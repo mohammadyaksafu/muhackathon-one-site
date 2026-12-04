@@ -27,7 +27,7 @@ from app import telemetry
 from app import worker as _worker
 from app.api import openapi_docs as D
 from app.api.openapi_docs import (AdapterPort, ObjectiveQ, AdvScenario, AgentScenario, CollectScenario, EntityId, Fault,
-                                  IncidentId, LimitQ, PaceQ, PartIScenario, SagaScenario, SampleName,
+                                  IncidentId, LimitQ, PaceQ, PlannerQ, PartIScenario, SagaScenario, SampleName,
                                   ServiceQ, SeverityQ, StatusQ, TrajectoryId)
 
 app = FastAPI(title="CHA-BAGAN OPS AI", version="0.1.0", description=D.DESCRIPTION, openapi_tags=D.TAGS,
@@ -460,22 +460,148 @@ def _killed() -> bool:
     return bool((svc.store.get_kv("agent_kill") or {}).get("on"))
 
 
-@app.post("/agent/run/{scenario}")
-def agent_run(scenario: AgentScenario, pace_ms: PaceQ = 0, user: dict = Depends(require("read"))):
-    if scenario not in AGENT_SCENARIOS:
-        raise NotFound("scenario", scenario)
+def _new_agent(scenario: str, user: dict, planner: Any = None, pace: float = 0.0, on_progress=None) -> BoundedAgent:
     lvl = _autonomy_level()
     if lvl == "L3" and not can(user.get("role", ""), "execute"):
         lvl = "L2"  # a read-only user can watch the agent, never let it act
-    pace = max(0, min(int(pace_ms), 1500)) / 1000
     owned = (svc.get(f"INC-{scenario}") or {}).get("autonomy_override") == "L0"   # a human took this incident over
-    agent = BoundedAgent(_agent_cfg(), kill_switch=_killed() or owned, autonomy=lvl,
-                         kill_check=_killed,  # checked before EVERY tool call: stops a running agent
-                         on_step=(lambda _st: time.sleep(pace)) if pace else None,
-                         actions_last_hour=_agent_actions_last_hour, on_action=_record_agent_action)
+    return BoundedAgent(_agent_cfg(), kill_switch=_killed() or owned, autonomy=lvl,
+                        kill_check=_killed,  # checked before EVERY tool call: stops a running agent
+                        on_step=(lambda _st: time.sleep(pace)) if pace else None,
+                        actions_last_hour=_agent_actions_last_hour, on_action=_record_agent_action,
+                        planner=planner, on_progress=on_progress)
+
+
+def _attach_to_incident(traj: dict[str, Any]) -> None:
+    """The agent never writes incident state: its finished proposal is recorded next to the
+    incident (history event + note) and a human acts on it through the normal approval path."""
+    iid = f"INC-{traj.get('scenario')}"
+    inc = svc.get(iid)
+    if not inc or traj.get("status") != "done":
+        return
+    p = traj.get("proposal") or {}
+    note = {"trajectory": traj.get("id"), "planner": traj.get("planner"), "model": traj.get("model"),
+            "disposition": traj.get("disposition"), "action": p.get("action"), "severity": p.get("severity"),
+            "reason": traj.get("stopped_reason"), "steps": len(traj.get("steps") or []),
+            "refused": sum(1 for s in traj.get("steps") or [] if s.get("status") == "refused"),
+            "incident_status": inc.get("status"), "at": traj.get("finished_at")}
+    svc.store.set_kv(f"agent_proposal:{iid}", note)
+    svc.store.add_event(iid, "agent_proposal", actor="agent",
+                        note=f"{traj.get('id')} ({traj.get('planner')}): {p.get('action') or 'no action'} -> {traj.get('disposition')}")
+    traj["incident"] = iid
+
+
+@app.post("/agent/run/{scenario}")
+def agent_run(scenario: AgentScenario, pace_ms: PaceQ = 0, planner: PlannerQ = "rules",
+              user: dict = Depends(require("read"))):
+    """Run the agent and wait for the whole trajectory. `planner=llm` lets the model choose the tools."""
+    if scenario not in AGENT_SCENARIOS:
+        raise NotFound("scenario", scenario)
+    from app.adapters.planner import make_planner
+    pl, note = make_planner(planner)
+    agent = _new_agent(scenario, user, pl, max(0, min(int(pace_ms), 1500)) / 1000)
     traj = agent.run(scenario).to_dict()
+    if note and not traj.get("planner_fallback") and planner != "rules":
+        traj["planner_fallback"] = note
+    _attach_to_incident(traj)
     svc.store.put_trajectory(traj["id"], traj)
     return traj
+
+
+@app.post("/agent/runs", status_code=202)
+def agent_run_live(body: dict[str, Any] = Body(default={}, openapi_examples=D.LIVE_RUN),
+                   user: dict = Depends(require("read"))):
+    """Start a LIVE run in the background and return its id at once. Follow it step by step with
+    GET /agent/runs/{id}/stream (Server-Sent Events) or by polling GET /agent/trajectories/{id}.
+    Every step is written to the shared store as it happens, so either API instance can stream it."""
+    import secrets
+    import threading
+    scenario = str(body.get("scenario", "A")).upper()
+    if scenario not in AGENT_SCENARIOS:
+        raise NotFound("scenario", scenario)
+    choice = str(body.get("planner", "auto")).lower()
+    if choice not in ("auto", "llm", "rules"):
+        return _error("INVALID", 422, "planner must be auto, llm or rules", f"got {choice!r}")
+    pace = max(0, min(int(body.get("pace_ms", 600) or 0), 2500)) / 1000
+    from app.adapters.planner import make_planner
+    pl, note = make_planner(choice)
+    tid = f"TRJ-{scenario}-{secrets.token_hex(4)}"
+
+    def save(t) -> None:
+        d = t.to_dict()
+        d["updated"] = time.time()
+        if note and not d.get("planner_fallback"):
+            d["planner_fallback"] = note
+        d["started_by"] = user.get("sub")
+        if d.get("status") == "done":
+            _attach_to_incident(d)
+        svc.store.put_trajectory(tid, d)
+
+    agent = _new_agent(scenario, user, pl, pace, on_progress=save)
+
+    def work() -> None:
+        try:
+            agent.run(scenario, tid=tid)
+        except Exception as e:   # never leave a run "running" forever
+            t = svc.store.get_trajectory(tid) or {"id": tid, "scenario": scenario, "steps": []}
+            t.update(status="done", disposition="escalated", stopped_reason=f"agent crashed: {e}")
+            svc.store.put_trajectory(tid, t)
+
+    threading.Thread(target=work, name=f"agent-{tid}", daemon=True).start()
+    return {"id": tid, "status": "running", "scenario": scenario,
+            "planner": getattr(pl, "name", "rules"), "model": getattr(pl, "model", None), "note": note,
+            "stream": f"/agent/runs/{tid}/stream"}
+
+
+def _live(t: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A run whose worker died (instance restart) is shown as interrupted, not running forever."""
+    if t and t.get("status") == "running" and time.time() - float(t.get("updated") or 0) > 120:
+        t = {**t, "status": "done", "disposition": "interrupted",
+             "stopped_reason": "the API instance running this agent stopped; nothing was executed after the last step"}
+    return t
+
+
+@app.get("/agent/runs/{tid}/stream")
+def agent_run_stream(tid: TrajectoryId, user: dict = Depends(require("read"))):
+    """Server-Sent Events: `step` for every new step, `state` for counters, `done` with the final
+    trajectory. Reads the shared store, so it works whichever API instance the LB picks."""
+    import json as _json
+    from fastapi.responses import StreamingResponse
+    tid = _tid(tid)
+    if svc.store.get_trajectory(tid) is None:
+        raise NotFound("trajectory", tid)
+
+    def events():
+        sent, t0, last_ping = 0, time.time(), time.time()
+        while time.time() - t0 < 420:
+            t = _live(svc.store.get_trajectory(tid)) or {}
+            steps = t.get("steps") or []
+            for st in steps[sent:]:
+                yield f"event: step\ndata: {_json.dumps(st, default=str)}\n\n"
+            if len(steps) > sent:
+                sent = len(steps)
+                yield ("event: state\ndata: " + _json.dumps({k: t.get(k) for k in (
+                    "tool_calls", "tokens", "llm_tokens", "planner", "planner_fallback", "disposition", "status",
+                    "injection_flagged", "autonomy")}, default=str) + "\n\n")
+            if t.get("status") == "done":
+                yield f"event: done\ndata: {_json.dumps(t, default=str)}\n\n"
+                return
+            if time.time() - last_ping > 10:
+                last_ping = time.time()
+                yield ": ping\n\n"
+            time.sleep(0.25)
+        yield "event: timeout\ndata: {}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/incidents/{iid}/agent")
+def incident_agent(iid: IncidentId, user: dict = Depends(require("read"))):
+    """The agent's latest proposal for this incident (if it has run on it)."""
+    if svc.get(iid) is None:
+        raise NotFound("incident", iid)
+    return svc.store.get_kv(f"agent_proposal:{iid}") or {}
 
 
 @app.get("/agent/trajectories")
@@ -493,7 +619,7 @@ def _tid(tid: str) -> str:
 
 @app.get("/agent/trajectories/{tid}")
 def agent_trajectory(tid: TrajectoryId, user: dict = Depends(require("read"))):
-    t = svc.store.get_trajectory(_tid(tid))
+    t = _live(svc.store.get_trajectory(_tid(tid)))
     if t is None:
         raise NotFound("trajectory", tid)
     return t

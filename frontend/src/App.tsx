@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { AuthProvider, useAuth } from "./auth";
 import { ToastHost } from "./ui";
+import { LangProvider } from "./i18n";
 import Login from "./pages/Login";
 import Console from "./pages/Console";
 
@@ -30,10 +31,12 @@ function Gate() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <ToastHost>
-        <Gate />
-      </ToastHost>
-    </AuthProvider>
+    <LangProvider>
+      <AuthProvider>
+        <ToastHost>
+          <Gate />
+        </ToastHost>
+      </AuthProvider>
+    </LangProvider>
   );
 }

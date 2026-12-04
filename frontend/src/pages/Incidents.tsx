@@ -10,7 +10,9 @@ import { useApp } from "../store";
 import type { Incident } from "../types";
 import { ScoresPanel } from "../components/Scores";
 import { AiAtWork } from "../components/AiAtWork";
-import { BurnMeter, Card, CountUp, SevChip, StatusTag, WorkflowRail, pct, useToast } from "../ui";
+import { BurnMeter, Card, CountUp, SevChip, Spinner, StatusTag, WorkflowRail, pct, useToast } from "../ui";
+import { useT } from "../i18n";
+import { Bot } from "lucide-react";
 
 export function stageOf(status: string): { active: number; done: number; failedAt: number | null } {
   switch (status) {
@@ -33,6 +35,7 @@ export default function Incidents() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string>("");
+  const t = useT();
 
   useEffect(() => {
     if (selected) api.getIncident(selected).then(setInc).catch((e) => toast("err", e.message));
@@ -70,11 +73,11 @@ export default function Incidents() {
       <aside className="flex min-h-0 flex-col border-r border-line/70 bg-ink-900/40">
         <div className="space-y-3 border-b border-line/70 p-4">
           <div className="flex items-center justify-between">
-            <div className="label">Seed a scenario</div>
+            <div className="label">{t("Seed a scenario")}</div>
             {can(user?.role, "reset") && (
               <button className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-sev1"
                 onClick={() => act(async () => { await api.reset(); openIncident(null); return undefined as any; }, "All data reset")}>
-                <RotateCcw size={12} /> reset all
+                <RotateCcw size={12} /> {t("reset all")}
               </button>
             )}
           </div>
@@ -91,12 +94,12 @@ export default function Incidents() {
           </div>
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-            <input className="input py-2 pl-9" placeholder="Search incidents…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input py-2 pl-9" placeholder={t("Search incidents…")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="flex flex-wrap gap-1">
             {FILTERS.map((f) => (
               <button key={f} onClick={() => setFilter(f)}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium capitalize transition ${filter === f ? "bg-accent/20 text-accent-soft ring-1 ring-accent/30" : "text-slate-500 hover:text-slate-200"}`}>{f}</button>
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium capitalize transition ${filter === f ? "bg-accent/20 text-accent-soft ring-1 ring-accent/30" : "text-slate-500 hover:text-slate-200"}`}>{t(f)}</button>
             ))}
           </div>
         </div>
@@ -160,6 +163,7 @@ export function Detail({ inc, role, act, onAsk }: {
   const rem = inc.remediation;
   const st = stageOf(inc.status);
   const [scores, setScores] = useState<any>(null);
+  const t = useT();
   useEffect(() => { api.incidentScores(inc.id).then(setScores).catch(() => setScores(null)); }, [inc.id, inc.status, inc.learning?.samples]);
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -176,8 +180,8 @@ export function Detail({ inc, role, act, onAsk }: {
             <div className="mt-0.5 text-xs text-slate-500">service <b className="text-slate-300">{inc.service}</b> · scenario {inc.scenario}</div>
           </div>
           <div className="flex gap-2">
-            <button className="btn" onClick={() => onAsk("Explain this incident: what broke, why, and what happens next?")}><MessageSquareText size={15} /> Explain</button>
-            <button className="btn btn-primary sheen-hover" onClick={() => onAsk()}><BrainCircuit size={15} /> Ask AI</button>
+            <button className="btn" onClick={() => onAsk("Explain this incident: what broke, why, and what happens next?")}><MessageSquareText size={15} /> {t("Explain")}</button>
+            <button className="btn btn-primary sheen-hover" onClick={() => onAsk()}><BrainCircuit size={15} /> {t("Ask AI")}</button>
           </div>
         </div>
         <div className="mt-6"><WorkflowRail {...st} /></div>
@@ -189,6 +193,8 @@ export function Detail({ inc, role, act, onAsk }: {
         <p className="text-[15px] leading-relaxed text-slate-200">{inc.narrative}</p>
         {inc.reasoning?.abstain && <p className="mt-3 rounded-lg border border-sev2/30 bg-sev2/10 px-3 py-2 text-xs text-sev2">⚠ Low confidence — routed to manual review (input preserved)</p>}
       </Card>
+
+      <AgentPanel inc={inc} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="R1 · Honest indicator" subtitle="edge SLI after exclusions" icon={<Gauge size={16} />} i={2}>
@@ -300,7 +306,7 @@ export function Detail({ inc, role, act, onAsk }: {
                     <button className="btn py-1 text-xs" onClick={() => setEditing(false)}>Cancel</button>
                   </div>
                 </div>
-              ) : <button className="btn mt-3 py-1 text-xs" onClick={() => setEditing(true)}><Pencil size={12} /> Edit plan</button>
+              ) : <button className="btn mt-3 py-1 text-xs" onClick={() => setEditing(true)}><Pencil size={12} /> {t("Edit plan")}</button>
             )}
           </div>
           <div className="space-y-1">
@@ -316,15 +322,15 @@ export function Detail({ inc, role, act, onAsk }: {
           </div>
         </div>
         <div className="mt-5 flex flex-wrap gap-2 border-t border-line/60 pt-4">
-          <ActBtn primary show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "approve")} onClick={() => act(() => api.approve(inc.id), "Approved")}>Approve</ActBtn>
-          <ActBtn show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "reject")} onClick={() => act(() => api.reject(inc.id, "operator rejected"), "Rejected")}>Reject</ActBtn>
-          <ActBtn show={inc.status === "EXECUTING"} ok={can(role, "execute")} onClick={() => act(() => api.execute(inc.id, 20000, `${inc.failed_recoveries ?? 0}.${inc.reopens?.length ?? 0}`), "Executed (idempotent)")}>Execute</ActBtn>
-          <ActBtn show={inc.status === "VERIFYING"} ok={can(role, "verify")} onClick={() => act(() => api.verify(inc.id), "Verified recovery")}>Verify recovery</ActBtn>
-          <ActBtn show={inc.status === "VERIFYING" && verified} ok={can(role, "close")} onClick={() => act(() => api.close(inc.id), "Incident resolved")}>Close</ActBtn>
-          {inc.status !== "RESOLVED" && !inc.owner && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.takeOver(inc.id, "operator took over from the console"), "You own this incident · agent at L0")}><Hand size={14} className="mr-1 inline" />Take over</ActBtn>}
-          {["ESCALATED", "ATTRIBUTING"].includes(inc.status) && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.resume(inc.id, "resumed from the console"), "Resumed · waiting for approval")}><Play size={14} className="mr-1 inline" />Resume</ActBtn>}
-          {inc.status === "RESOLVED" && <ActBtn show ok={can(role, "approve")} onClick={() => { const r = window.prompt("Why reopen this incident?", "the errors came back after closure"); if (r) act(() => api.reopen(inc.id, r), "Reopened · back to attribution"); }}><RotateCcw size={14} className="mr-1 inline" />Reopen</ActBtn>}
-          {!can(role, "approve") && <span className="self-center text-xs text-slate-500">read-only role: actions disabled</span>}
+          <ActBtn primary show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "approve")} onClick={() => act(() => api.approve(inc.id), "Approved")}>{t("Approve")}</ActBtn>
+          <ActBtn show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "reject")} onClick={() => act(() => api.reject(inc.id, "operator rejected"), "Rejected")}>{t("Reject")}</ActBtn>
+          <ActBtn show={inc.status === "EXECUTING"} ok={can(role, "execute")} onClick={() => act(() => api.execute(inc.id, 20000, `${inc.failed_recoveries ?? 0}.${inc.reopens?.length ?? 0}`), "Executed (idempotent)")}>{t("Execute")}</ActBtn>
+          <ActBtn show={inc.status === "VERIFYING"} ok={can(role, "verify")} onClick={() => act(() => api.verify(inc.id), "Verified recovery")}>{t("Verify recovery")}</ActBtn>
+          <ActBtn show={inc.status === "VERIFYING" && verified} ok={can(role, "close")} onClick={() => act(() => api.close(inc.id), "Incident resolved")}>{t("Close")}</ActBtn>
+          {inc.status !== "RESOLVED" && !inc.owner && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.takeOver(inc.id, "operator took over from the console"), "You own this incident · agent at L0")}><Hand size={14} className="mr-1 inline" />{t("Take over")}</ActBtn>}
+          {["ESCALATED", "ATTRIBUTING"].includes(inc.status) && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.resume(inc.id, "resumed from the console"), "Resumed · waiting for approval")}><Play size={14} className="mr-1 inline" />{t("Resume")}</ActBtn>}
+          {inc.status === "RESOLVED" && <ActBtn show ok={can(role, "approve")} onClick={() => { const r = window.prompt("Why reopen this incident?", "the errors came back after closure"); if (r) act(() => api.reopen(inc.id, r), "Reopened · back to attribution"); }}><RotateCcw size={14} className="mr-1 inline" />{t("Reopen")}</ActBtn>}
+          {!can(role, "approve") && <span className="self-center text-xs text-slate-500">{t("read-only role: actions disabled")}</span>}
           {ob && <span className={`chip ml-auto self-center ${["pending", "running"].includes(ob.status) ? "border-sev2/50 text-sev2" : ob.status === "failed" ? "border-sev1/50 text-sev1" : "border-good/40 text-good"}`}>
             outbox · {ob.action} · {ob.status}{["pending", "running"].includes(ob.status) ? " — waiting for the worker" : ob.worker ? ` by ${ob.worker}` : ""}</span>}
         </div>
@@ -461,5 +467,32 @@ function ActBtn({ show, ok, primary, onClick, children }:
   return (
     <motion.button whileTap={{ scale: 0.96 }} className={`btn ${primary ? "btn-primary sheen-hover" : ""}`}
       disabled={!(show && ok)} onClick={onClick}>{children}</motion.button>
+  );
+}
+
+/* R15: the agent's latest proposal for this incident, and a button to run it live */
+function AgentPanel({ inc }: { inc: Incident }) {
+  const t = useT();
+  const { setView } = useApp();
+  const [p, setP] = useState<any>(null);
+  useEffect(() => { api.incidentAgent(inc.id).then(setP).catch(() => setP(null)); }, [inc.id, inc.status]);
+  const run = () => { sessionStorage.setItem("cha_agent_autostart", inc.scenario); setView("agent"); };
+  const tone = p?.disposition === "escalated" ? "text-sev1" : p?.disposition === "executed_L3" ? "text-good" : "text-sev2";
+  return (
+    <Card title="Agent recommendation" subtitle="R15 · the agent proposes; a human approves through the normal path" icon={<Bot size={16} />} i={1}
+      right={<button className="btn btn-primary py-1 text-xs" onClick={run}><Play size={13} /> {t("Run agent on this incident")}</button>}>
+      {p?.trajectory ? (
+        <div className="space-y-1.5 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`font-bold ${tone}`}>{t(p.disposition)}</span>
+            {p.action && <code className="mono-code">{p.action}</code>}
+            <span className="chip border-accent/30 text-accent-soft">{p.planner}{p.model ? ` · ${p.model}` : ""}</span>
+            <span className="text-xs text-slate-500">{p.steps} {t("steps")}{p.refused ? ` · ${p.refused} ${t("refused")}` : ""} · <code className="mono-code">{p.trajectory}</code></span>
+          </div>
+          {p.reason && <div className="text-slate-300">{p.reason}</div>}
+          {inc.status === "AWAITING_APPROVAL" && <div className="text-xs text-sev2">→ {t("Approve the agent's proposal")}: {t("R4 · Plan & safety chain")} ↓</div>}
+        </div>
+      ) : <div className="text-sm text-slate-500">{t("The agent has not run on this incident yet.")}</div>}
+    </Card>
   );
 }

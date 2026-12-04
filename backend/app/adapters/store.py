@@ -305,7 +305,8 @@ class Store:
             d = json.loads(r["doc"])
             out.append({"id": r["id"], "scenario": r["scenario"], "autonomy": r["autonomy"],
                         "created_at": r["created_at"], "disposition": d.get("disposition"),
-                        "tool_calls": d.get("tool_calls"), "replay_of": d.get("replay_of")})
+                        "tool_calls": d.get("tool_calls"), "replay_of": d.get("replay_of"),
+                        "planner": d.get("planner", "rules"), "status": d.get("status", "done")})
         return out
 
     def reset(self) -> None:
