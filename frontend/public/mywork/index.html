@@ -636,10 +636,8 @@
       try { out.push(`tempo ${ts} · recent traces: ` + JSON.parse(tb).traces.length); } catch { out.push(`tempo ${ts}`); }
       const [gs, gb] = await t("/grafana/api/health");
       try { out.push(`grafana ${gs} · version ${JSON.parse(gb).version} · database ${JSON.parse(gb).database}`); } catch { out.push(`grafana ${gs}`); }
-      if ([ps, ls, ts, gs].some((x) => x !== 200)) throw new Error(out.join("
-"));
-      return out.join("
-");
+      if ([ps, ls, ts, gs].some((x) => x !== 200)) throw new Error(out.join("\n"));
+      return out.join("\n");
     },
     async R7() {
       const s = await get("/collect/status");
