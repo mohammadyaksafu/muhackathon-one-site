@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { can, useAuth } from "../auth";
-import { Activity, Cable, GitBranch, Inbox, ScrollText, ServerCog, Workflow } from "lucide-react";
+import { Activity, Cable, GitBranch, Inbox, Route, ScrollText, ServerCog, SlidersHorizontal, Workflow } from "lucide-react";
 import { Card, PageHeader, useToast } from "../ui";
 
 const ADAPTER_HELP: Record<string, Record<string, string>> = {
@@ -28,6 +28,12 @@ export default function Platform() {
   const [git, setGit] = useState<any>(null);
   const [audit, setAudit] = useState<any[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [slo, setSlo] = useState<any>(null);
+  const [paths, setPaths] = useState<any>(null);
+  const [meta, setMeta] = useState<any>(null);
+  const [agentCfg, setAgentCfg] = useState<any>(null);
+  const [objIn, setObjIn] = useState("0.99");
+  const [recalc, setRecalc] = useState<any[] | null>(null);
 
   const load = () => {
     api.adapters().then(setAd).catch(() => {});
@@ -36,7 +42,15 @@ export default function Platform() {
     api.selfMetrics().then(setMx).catch(() => {});
     api.gitLog().then(setGit).catch(() => {});
     api.platformAudit().then((a) => setAudit(a.slice(-12).reverse())).catch(() => {});
+    api.slo().then(setSlo).catch(() => {});
+    api.queryPaths().then(setPaths).catch(() => {});
+    api.metaHealth().then(setMeta).catch(() => {});
+    api.agentConfig().then(setAgentCfg).catch(() => {});
   };
+  const run = async (fn: () => Promise<any>, ok: string, after?: (r: any) => void) => {
+    try { const r = await fn(); after?.(r); toast("ok", ok); load(); } catch (e: any) { toast("err", e.message); }
+  };
+  const objective = slo?.services?.["payments-api"]?.objective;
   useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []);
 
   const swap = async (port: string, adapter: string) => {
@@ -98,6 +112,56 @@ export default function Platform() {
           <div className="max-h-28 space-y-0.5 overflow-auto">
             {audit.map((h, k) => <div key={k} className="text-[11px] text-slate-400"><span className="text-slate-200">{h.event_type.replace(/_/g, " ")}</span> · {h.actor} · {h.note}</div>)}
             {!audit.length && <div className="text-[11px] text-slate-500">no platform changes yet</div>}
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Configuration, live (R1 · R15)" subtitle="config, not constants: change it here and every API instance recomputes from the same stored data — no restart, no re-ingest"
+          icon={<SlidersHorizontal size={16} />}>
+          <div className="label mb-1">SLO objective · payments-api</div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-2xl font-extrabold text-white">{objective != null ? `${(objective * 100).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}%` : "…"}</span>
+            {slo?.override && <span className="chip border-sev2/50 text-sev2">override by {slo.override.by}</span>}
+            <input className="input w-24 py-1 text-xs" value={objIn} onChange={(e) => setObjIn(e.target.value)} />
+            <button className="btn btn-primary py-1 text-xs" disabled={!can(user?.role, "configure")}
+              onClick={() => run(() => api.setObjective(parseFloat(objIn)), `objective → ${objIn}; incidents recomputed`, (r) => setRecalc(r.recomputed))}>Apply</button>
+            {slo?.override && <button className="btn py-1 text-xs" disabled={!can(user?.role, "configure")} onClick={() => run(() => api.clearObjective(), "back to config/slo.yaml", (r) => setRecalc(r.recomputed))}>Reset to config</button>}
+          </div>
+          {recalc && <div className="mt-2 max-h-32 space-y-0.5 overflow-auto text-xs">{recalc.map((r) => (
+            <div key={r.id} className="flex gap-2"><code className="mono-code">{r.id}</code><span className="text-slate-400">burn {r.burn_before}× → <b className="text-white">{r.burn_after}×</b> · pages {String(r.pages_before)} → <b className={r.pages_after ? "text-sev1" : "text-good"}>{String(r.pages_after)}</b> · tiers firing [{r.tiers_firing.join(", ")}]</span></div>))}</div>}
+          <div className="label mb-1 mt-4">approval timeout (R15)</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {[1, 5, 10].map((m) => <button key={m} className="btn py-1 text-xs" disabled={!can(user?.role, "configure")} onClick={() => run(() => api.setApprovalTimeout(m), `approval timeout → ${m} min`)}>{m} min</button>)}
+            <span className="text-slate-500">an unanswered approval escalates to a human; it never auto-approves (applies to new approval requests)</span>
+          </div>
+          <div className="mt-3 text-[11px] text-slate-500">agent budgets (R16): {agentCfg ? Object.entries(agentCfg.budgets).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ") : "…"}</div>
+          {!can(user?.role, "configure") && <div className="mt-2 text-xs text-slate-500">only the Platform Engineer (admin) can change configuration</div>}
+        </Card>
+
+        <Card title="Resilience (14C · R13)" subtitle="two independent query paths with automatic failover · fail closed on actions · labelled degraded modes"
+          icon={<Route size={16} />}
+          right={paths && <span className={`chip ${paths.paths.some((p: any) => p.failover) ? "border-sev2/50 text-sev2" : "border-good/50 text-good"}`}>{paths.paths.some((p: any) => p.failover) ? "failover active" : "primary paths"}</span>}>
+          <div className="space-y-1">
+            {(paths?.paths ?? []).map((p: any) => (
+              <div key={p.signal} className="flex items-center gap-2 rounded-lg bg-ink-900/50 px-2.5 py-1.5 text-xs">
+                <span className="w-14 font-semibold text-slate-200">{p.signal}</span>
+                <span className={p.used === "primary" ? "text-good" : "text-sev2"}>{p.used === "primary" ? "● primary" : "● backup"}</span>
+                <span className="truncate text-slate-500">{p.used === "primary" ? `${p.primary.url.split("/").slice(0, 3).join("/")} · ${p.primary.sample ?? ""} · ${p.primary.ms} ms` : `${p.primary.error} → ${p.backup.source}`}</span>
+              </div>))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn py-1 text-xs" disabled={!can(user?.role, "configure")} onClick={() => run(() => api.pathDrill(!paths?.primary_down_drill), paths?.primary_down_drill ? "primary path restored" : "primary path OFF: failover")}>
+              {paths?.primary_down_drill ? "Restore primary path" : "Drill: switch primary path off"}</button>
+            <button className="btn py-1 text-xs" disabled={!can(user?.role, "configure")}
+              onClick={() => { const down = !(meta?.degraded_modes ?? []).find((d: any) => d.dependency.startsWith("state store"))?.degraded; run(() => api.auditDrill(down), down ? "audit trail DOWN: actions refused (fail closed)" : "audit trail restored"); }}>
+              {(meta?.degraded_modes ?? []).find((d: any) => d.dependency.startsWith("state store"))?.degraded ? "Restore audit trail" : "Drill: audit trail unreachable"}</button>
+            <span className="self-center text-[11px] text-slate-500">failovers so far: {paths?.failovers_total ?? 0}</span>
+          </div>
+          <div className="label mb-1 mt-3">dependencies and degraded modes</div>
+          <div className="space-y-0.5">
+            {(meta?.degraded_modes ?? []).map((d: any) => (
+              <div key={d.dependency} className="text-xs"><span className={d.degraded ? "text-sev2" : "text-good"}>{d.degraded ? "◐ degraded" : "● ok"}</span> <span className="text-slate-200">{d.dependency}</span> <span className="text-slate-500">— {d.mode}</span></div>))}
           </div>
         </Card>
       </div>

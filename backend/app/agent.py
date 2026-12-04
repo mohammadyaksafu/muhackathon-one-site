@@ -10,8 +10,9 @@ Guardrails are code here, not prompt (R16):
   TOOL   - only allowlisted tools run; write tools carry dry_run + idempotency_key.
   OUTPUT - every proposal is schema-checked; cited evidence IDs must exist.
   POLICY - the safety chain decides execution; the model cannot raise autonomy.
-  BUDGET - max steps / tool-calls / identical-plans / wall-clock; a breach stops
-           the agent and escalates with the trajectory.
+  BUDGET - max steps / tool-calls / tokens / identical-plans / wall-clock per run, and
+           max executed actions per hour for the whole platform; a breach stops the agent
+           and escalates with the trajectory.
 """
 from __future__ import annotations
 
@@ -67,6 +68,7 @@ class Trajectory:
     stopped_reason: str = ""
     injection_flagged: bool = False
     tool_calls: int = 0
+    tokens: int = 0                                        # BUDGET: context the agent consumed (~4 chars/token)
     id: str = ""
     config: dict[str, Any] = field(default_factory=dict)   # snapshot used for replay
     replay_of: Optional[str] = None
@@ -87,13 +89,19 @@ class KillSwitch(Exception):
 class BoundedAgent:
     def __init__(self, agent_cfg: dict[str, Any] | None = None, kill_switch: bool = False,
                  autonomy: str | None = None, kill_check: Callable[[], bool] | None = None,
-                 on_step: Callable[[Step], None] | None = None):
+                 on_step: Callable[[Step], None] | None = None,
+                 actions_last_hour: Callable[[], int] | None = None,
+                 on_action: Callable[[str], None] | None = None):
         cfg = agent_cfg or {}
         b = cfg.get("budgets", {})
         self.max_steps = int(b.get("max_agent_steps", 12))
         self.max_tool_calls = int(b.get("max_tool_calls", 30))
         self.max_identical_plans = int(b.get("max_identical_plans", 2))
         self.max_wall = float(b.get("max_wall_clock_seconds", 300))
+        self.max_tokens = int(b.get("max_tokens", 60000))
+        self.max_actions_per_hour = int(b.get("max_actions_per_hour", 3))
+        self.actions_last_hour = actions_last_hour or (lambda: 0)   # platform-wide count, from the shared store
+        self.on_action = on_action
         self.autonomy = autonomy or (cfg.get("autonomy", {}) or {}).get("default", "L1")
         if self.autonomy not in LEVELS:
             raise ValueError(f"autonomy must be one of {LEVELS}")
@@ -131,6 +139,9 @@ class BoundedAgent:
         with telemetry.span(f"agent.tool.{tool}", kind="tool", scenario=traj.scenario):
             result = run()
         traj.tool_calls += 1
+        traj.tokens += (len(json.dumps(args, default=str)) + len(str(result))) // 4 + 1
+        if traj.tokens > self.max_tokens:
+            raise BudgetExceeded(f"token budget exhausted ({traj.tokens} > {self.max_tokens})")
         st = Step(n=len(traj.steps) + 1, tool=tool, args=args, result=str(result)[:240], guards=guards,
                   ms=int((time.time() - t0) * 1000))
         traj.steps.append(st)
@@ -147,6 +158,8 @@ class BoundedAgent:
                           config={"autonomy": self.autonomy, "max_steps": self.max_steps,
                                   "max_tool_calls": self.max_tool_calls,
                                   "max_identical_plans": self.max_identical_plans,
+                                  "max_tokens": self.max_tokens, "max_actions_per_hour": self.max_actions_per_hour,
+                                  "actions_last_hour": self.actions_last_hour(),
                                   "per_action": dict(self.per_action), "slo": dict(self.slo)})
         with telemetry.span("agent.run", kind="agent", scenario=scenario_id, autonomy=traj.autonomy):
             try:
@@ -311,8 +324,13 @@ class BoundedAgent:
                 key = f"agent-{scenario_id}-{action.action}"
                 self._tool(traj, "apply_simulated_action", {"action": action.action, "dry_run": True, "idempotency_key": key},
                            lambda: f"dry run OK: {action.action} on {action.target} would apply")
+                used = self.actions_last_hour()
+                if used >= self.max_actions_per_hour:   # BUDGET: platform-wide executed actions per hour
+                    raise BudgetExceeded(f"hourly action budget exhausted ({used}/{self.max_actions_per_hour} executed in the last hour)")
                 self._tool(traj, "apply_simulated_action", {"action": action.action, "dry_run": False, "idempotency_key": key},
                            lambda: f"EXECUTED {action.action} on {action.target} at L3 [SIMULATED]")
+                if self.on_action:
+                    self.on_action(key)
                 traj.disposition = "executed_L3"
                 traj.stopped_reason = "safety chain allowed auto and the operator set L3: executed within guardrails"
             elif plan.disposition == "auto" and self.autonomy == "L2":
@@ -358,7 +376,9 @@ def replay(stored: dict[str, Any], agent_cfg: dict[str, Any]) -> dict[str, Any]:
     cfg = dict(agent_cfg)
     cfg["budgets"] = {**(cfg.get("budgets") or {}), "max_agent_steps": snap.get("max_steps", 12),
                       "max_tool_calls": snap.get("max_tool_calls", 30),
-                      "max_identical_plans": snap.get("max_identical_plans", 2)}
+                      "max_identical_plans": snap.get("max_identical_plans", 2),
+                      "max_tokens": snap.get("max_tokens", 60000),
+                      "max_actions_per_hour": snap.get("max_actions_per_hour", 3)}
     cfg["autonomy"] = {**(cfg.get("autonomy") or {}), "per_action": snap.get("per_action") or {}}
     if snap.get("slo"):
         cfg["_slo"] = snap["slo"]
@@ -371,7 +391,8 @@ def replay(stored: dict[str, Any], agent_cfg: dict[str, Any]) -> dict[str, Any]:
         return killed and calls["n"] > n_before_kill
 
     again = BoundedAgent(cfg, kill_switch=stored.get("autonomy") == "L0" and not killed,
-                         autonomy=snap.get("autonomy"), kill_check=kill_check).run(stored["scenario"]).to_dict()
+                         autonomy=snap.get("autonomy"), kill_check=kill_check,
+                         actions_last_hour=lambda: int(snap.get("actions_last_hour", 0))).run(stored["scenario"]).to_dict()
     a, b = signature(stored), signature(again)
     diffs = [{"step": i + 1, "original": list(x) if x else None, "replay": list(y) if y else None}
              for i, (x, y) in enumerate(_zip_longest(a, b)) if x != y]

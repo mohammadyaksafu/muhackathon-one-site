@@ -33,7 +33,7 @@ class IncidentService:
     def __init__(self, store: Optional[Store] = None, slo: Optional[dict] = None,
                  worker_mode: Optional[str] = None):
         self.store = store or Store()
-        self.slo = slo or load_slo()
+        self._slo_pinned = slo          # tests may pin a config; otherwise it is re-read live (R1)
         self.safety = self.slo.get("safety", {})
         try:
             self.agent_cfg = load_agent()
@@ -49,6 +49,68 @@ class IncidentService:
         self.worker_cfg = {"poll_seconds": 0.5, "lease_seconds": 20, "stall_seconds": 15,
                            "queue_age_alert_seconds": 30, "max_attempts": 3, "request_wait_seconds": 6,
                            **((self.agent_cfg or {}).get("worker") or {})}
+
+    # ---------- R1: configuration, not constants (live, no restart, no re-ingest) ----------
+    @property
+    def slo(self) -> dict[str, Any]:
+        """config/slo.yaml re-read on every use, plus the operator's live override (shared store),
+        so a changed objective takes effect on every API instance without a restart."""
+        import copy
+        base = copy.deepcopy(self._slo_pinned) if self._slo_pinned is not None else load_slo()
+        ov = self.store.get_kv("slo_override") or {}
+        for svc_name, o in (ov.get("services") or {}).items():
+            base.setdefault("services", {}).setdefault(svc_name, {}).update(o)
+        return base
+
+    def slo_override(self) -> dict[str, Any]:
+        return self.store.get_kv("slo_override") or {}
+
+    def set_objective(self, objective: float, actor: str, service: str = "payments-api") -> dict[str, Any]:
+        if not (0.5 <= objective < 1.0):
+            raise Conflict("invalid objective", "objective must be a fraction between 0.5 and 1.0, e.g. 0.99")
+        before = service_objective(self.slo, service)
+        ov = self.slo_override()
+        ov.setdefault("services", {}).setdefault(service, {})["objective"] = objective
+        ov["by"], ov["at"] = actor, _now()
+        self.store.set_kv("slo_override", ov)
+        self._event("platform", "slo_changed", actor=actor, note=f"{service} objective {before} -> {objective} (live, no restart)")
+        return {"service": service, "before": before, "after": objective, "recomputed": self.recompute_all(actor)}
+
+    def clear_objective(self, actor: str) -> dict[str, Any]:
+        self.store.set_kv("slo_override", {})
+        self._event("platform", "slo_changed", actor=actor, note="objective override cleared; config/slo.yaml applies")
+        return {"cleared": True, "recomputed": self.recompute_all(actor)}
+
+    def indicator_for(self, inc: dict[str, Any], objective: Optional[float] = None) -> dict[str, Any]:
+        """Recompute an incident's indicator, budget, burn and ladder decisions from the SAME stored
+        request data (the scenario fixture it was ingested from) under the current config."""
+        slo = self.slo
+        sc = load_scenario(inc["scenario"])
+        obj = float(objective) if objective is not None else service_objective(slo, inc.get("service", "payments-api"))
+        ind = asdict(compute_indicator(
+            sc.requests, service=inc.get("service", "payments-api"), objective=obj,
+            exclusion_cfg=exclusion_cfg(slo), page_threshold=page_threshold(slo), edge_services=sc.edge_services,
+            window_note="5-minute fixture: no long window (errata #5); point burn shown"))
+        ind["tiers"] = [{"tier": t.get("tier"), "long": t.get("long"), "short": t.get("short"),
+                         "factor": t.get("factor"), "fires": ind["burn_rate"] >= float(t.get("factor", 0))}
+                        for t in slo.get("burn_rate_ladder", [])]
+        return ind
+
+    def recompute_all(self, actor: str) -> list[dict[str, Any]]:
+        out = []
+        for row in self.store.list_incidents():
+            inc = self._require(row["id"])
+            before = inc.get("indicator") or {}
+            ind = self.indicator_for(inc)
+            inc["indicator"] = ind
+            self.store.put_incident(inc)
+            self._event(inc["id"], "indicator_computed", actor=actor, note=(
+                f"recomputed from stored data at objective {ind['objective']}: burn {before.get('burn_rate')}x -> "
+                f"{ind['burn_rate']}x, pages {before.get('pages')} -> {ind['pages']}"))
+            out.append({"id": inc["id"], "objective": ind["objective"], "burn_before": before.get("burn_rate"),
+                        "burn_after": ind["burn_rate"], "pages_before": before.get("pages"), "pages_after": ind["pages"],
+                        "tiers_firing": [t["tier"] for t in ind["tiers"] if t["fires"]]})
+        return out
 
     @property
     def reasoner(self):
@@ -161,7 +223,8 @@ class IncidentService:
 
         status = self._status_from_plan(attr, plan)
         if plan.disposition == "await_approval":
-            self._event(iid, "approval_requested", note=plan.disposition_reason)
+            self._event(iid, "approval_requested", note=plan.disposition_reason
+                        + f" (times out in {self._approval_timeout()} min -> escalate; never auto-approves)")
         elif plan.disposition == "escalate":
             self._event(iid, "incident_escalated", note=plan.disposition_reason)
 
@@ -183,12 +246,18 @@ class IncidentService:
             "cause": ({"commit_sha": cause.commit_sha, "repository": cause.repository, "path": cause.path,
                        "message": cause.message, "author": cause.author} if cause else None),
             "outbox": None, "remediation": None,
+            "approval": self._approval_window() if status == "AWAITING_APPROVAL" else None,
+            "failed_recoveries": 0, "escalations": [], "reopens": [], "owner": None,
         }
+        prev = self.store.get_incident(iid)
+        if prev and prev.get("injected_fault"):
+            incident["injected_fault"] = prev["injected_fault"]   # an injected fault survives a re-ingest
         self.store.put_incident(incident)
         return incident
 
     # ---------- human + execution actions ----------
     def approve(self, iid: str, actor: str) -> dict[str, Any]:
+        self.sweep_approvals()
         inc = self._require(iid)
         lifecycle.check_transition(inc["status"], "EXECUTING")
         inc["status"] = "EXECUTING"
@@ -216,6 +285,7 @@ class IncidentService:
             return self._require(iid)
         if inc["status"] != "EXECUTING":
             raise Conflict("invalid transition", f"incident is {inc['status']}, not EXECUTING")
+        self._fail_closed(iid, actor)
         if (inc.get("outbox") or {}).get("status") in ("pending", "running"):
             raise Conflict("already queued", f"{inc['outbox']['key']} is already {inc['outbox']['status']} in the outbox")
         action = inc["plan"]["actions"][0]
@@ -290,9 +360,15 @@ class IncidentService:
                 return
             action = payload.get("action") or inc["plan"]["actions"][0]
             remediator = self.adapters.remediator()
+            fault = inc.get("injected_fault")
             try:
                 with telemetry.span("remediate.apply", kind="tool", adapter=remediator.name, action=action.get("action")):
+                    if fault == "remediation_error":
+                        raise RuntimeError("INJECTED FAULT: the remediation call failed (R6 failure drill)")
                     res = remediator.apply(incident=inc, action=action, idempotency_key=key, cause=inc.get("cause"))
+                    if fault == "no_recovery":
+                        res = {**res, "recovered": False,
+                               "detail": f"{res.get('detail', '')} [INJECTED FAULT: the indicator will not recover]".strip()}
             except Exception as e:
                 telemetry.inc("cha_remediation_failures_total", adapter=remediator.name)
                 if row["attempts"] >= int(self.worker_cfg["max_attempts"]):
@@ -399,10 +475,163 @@ class IncidentService:
         if recovered:
             self._event(iid, "recovery_verified", note="indicator returned to target (simulated)")
         else:
-            inc["status"] = "PLANNING"
-            self._event(iid, "incident_escalated", note="recovery not observed; returned to planning")
+            inc["failed_recoveries"] = int(inc.get("failed_recoveries") or 0) + 1
+            limit = int(self.safety.get("max_failed_recoveries", 2))
+            if inc["failed_recoveries"] >= limit:
+                # R6: a remediation that fails again ESCALATES with the evidence bundle; it never loops
+                bundle = self._evidence_bundle(inc)
+                inc["status"] = "ESCALATED"
+                inc["escalations"] = [*(inc.get("escalations") or []), {
+                    "at": _now(), "reason": f"remediation failed to restore the indicator {inc['failed_recoveries']}x; "
+                                            "the platform stops retrying and hands over", "evidence_bundle": bundle}]
+                self._event(iid, "incident_escalated", actor="verifier", note=(
+                    f"recovery not observed after {inc['failed_recoveries']} remediation(s); escalated with evidence bundle "
+                    f"({len(bundle['evidence'])} evidence refs, {len(bundle['attempts'])} attempts) - no further automatic retries"))
+            else:
+                inc["status"] = "PLANNING"
+                self._event(iid, "recovery_failed", actor="verifier",
+                            note=f"recovery not observed (attempt {inc['failed_recoveries']}/{limit}); returned to planning, reason recorded")
+                inc["status"] = "AWAITING_APPROVAL"
+                inc["approval"] = self._approval_window()
+                self._event(iid, "approval_requested", actor="verifier",
+                            note="re-plan after a failed recovery: a human must approve another attempt")
         self.store.put_incident(inc)
         return self._learn(inc, "verified_recovery" if recovered else "failed_recovery", "verifier")
+
+    def _evidence_bundle(self, inc: dict[str, Any]) -> dict[str, Any]:
+        att = inc.get("attribution") or {}
+        hist = self.store.history(inc["id"])
+        return {
+            "cause": {k: att.get(k) for k in ("object_kind", "object_name", "field", "previous_value", "current_value", "change_event")},
+            "evidence": [e.get("ref") for e in att.get("evidence") or []],
+            "indicator": {k: (inc.get("indicator") or {}).get(k) for k in ("objective", "user_error_rate", "burn_rate", "pages")},
+            "attempts": [h for h in hist if h["event_type"] in ("action_executed", "recovery_failed", "action_retry")],
+            "remediation": inc.get("remediation"),
+        }
+
+    # ---------- R6 failure drills ----------
+    FAULTS = ("no_recovery", "remediation_error")
+
+    def inject_fault(self, iid: str, fault: Optional[str], actor: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        if fault is not None and fault not in self.FAULTS:
+            raise Conflict("unknown fault", f"fault must be one of {list(self.FAULTS)} or null to clear")
+        inc["injected_fault"] = fault
+        self.store.put_incident(inc)
+        self._event(iid, "fault_injected" if fault else "fault_cleared", actor=actor,
+                    note=(f"{fault}: the next remediation(s) of this incident will fail - the platform must escalate, not loop"
+                          if fault else "injected fault cleared"))
+        return inc
+
+    # ---------- R15 approvals time out -> escalate (never auto-approve) ----------
+    def _approval_timeout(self) -> float:
+        live = (self.store.get_kv("approval_timeout") or {}).get("minutes")
+        return float(live if live is not None else ((self.agent_cfg or {}).get("approvals") or {}).get("timeout_minutes", 10))
+
+    def _approval_window(self) -> dict[str, Any]:
+        mins = self._approval_timeout()
+        now = datetime.now(timezone.utc)
+        from datetime import timedelta
+        return {"requested_at": now.isoformat(), "timeout_minutes": mins,
+                "deadline": (now + timedelta(minutes=mins)).isoformat(), "on_timeout": "escalate"}
+
+    def set_approval_timeout(self, minutes: float, actor: str) -> dict[str, Any]:
+        if not (0.1 <= minutes <= 240):
+            raise Conflict("invalid timeout", "minutes must be between 0.1 and 240")
+        before = self._approval_timeout()
+        self.store.set_kv("approval_timeout", {"minutes": minutes, "by": actor})
+        self._event("platform", "approval_timeout_changed", actor=actor, note=f"approval timeout {before} -> {minutes} min")
+        return {"minutes": minutes, "before": before}
+
+    def sweep_approvals(self, now: Optional[datetime] = None) -> list[str]:
+        """Escalate every approval whose deadline has passed. Called by the worker loop and on reads."""
+        now = now or datetime.now(timezone.utc)
+        out = []
+        for row in self.store.list_incidents(status="AWAITING_APPROVAL"):
+            inc = self.store.get_incident(row["id"])
+            ap = (inc or {}).get("approval") or {}
+            if not inc or not ap.get("deadline"):
+                continue
+            if datetime.fromisoformat(ap["deadline"]) <= now:
+                inc["status"] = "ESCALATED"
+                inc["approval"] = {**ap, "timed_out_at": now.isoformat()}
+                reason = f"approval timed out after {ap.get('timeout_minutes')} min with no decision; escalated (never auto-approved)"
+                inc["escalations"] = [*(inc.get("escalations") or []), {"at": now.isoformat(), "reason": reason}]
+                self.store.put_incident(inc)
+                self._event(inc["id"], "incident_escalated", actor="approval-timer", note=reason)
+                out.append(inc["id"])
+        return out
+
+    # ---------- R15 human checkpoints: take over, resume, reopen ----------
+    def take_over(self, iid: str, actor: str, reason: str = "") -> dict[str, Any]:
+        inc = self._require(iid)
+        if inc["status"] == "RESOLVED":
+            raise Conflict("invalid transition", "incident is RESOLVED; reopen it first")
+        if inc["status"] == "EXECUTING" and (inc.get("outbox") or {}).get("status") in ("pending", "running"):
+            raise Conflict("action in flight", "an approved action is being applied; take over once it finishes")
+        before = inc["status"]
+        inc["owner"] = {"by": actor, "at": _now(), "reason": reason[:200], "from_status": before}
+        inc["autonomy_override"] = "L0"   # the agent may only observe this incident from now on
+        if before != "ESCALATED":
+            inc["status"] = "ESCALATED"
+            inc["escalations"] = [*(inc.get("escalations") or []), {"at": _now(), "reason": f"human take-over by {actor}: {reason[:160]}"}]
+        self.store.put_incident(inc)
+        self._event(iid, "human_takeover", actor=actor, note=f"took over at {before}; agent dropped to L0 for this incident"
+                    + (f": {reason[:160]}" if reason else ""))
+        return inc
+
+    def resume(self, iid: str, actor: str, note: str = "") -> dict[str, Any]:
+        """ESCALATED -> PLANNING (escalating reason preserved), or a reopened ATTRIBUTING incident back
+        through attribution; both land in AWAITING_APPROVAL so a human approves the next action."""
+        inc = self._require(iid)
+        if inc["status"] == "ESCALATED":
+            lifecycle.check_transition("ESCALATED", "PLANNING")
+            last = (inc.get("escalations") or [{}])[-1].get("reason") or "escalated at ingest"
+            inc["resumed"] = [*(inc.get("resumed") or []), {"by": actor, "at": _now(), "escalation_reason": last, "note": note[:200]}]
+            self._event(iid, "incident_resumed", actor=actor, note=f"ESCALATED -> PLANNING; escalating reason kept: {last[:160]}")
+        elif inc["status"] == "ATTRIBUTING":
+            nxt = "ATTRIBUTED" if (inc.get("attribution") or {}).get("attributed") else "NEEDS_REVIEW"
+            lifecycle.check_transition("ATTRIBUTING", nxt)
+            self._event(iid, "cause_attributed" if nxt == "ATTRIBUTED" else "cause_declined", actor=actor,
+                        note="re-attributed after reopen")
+            if nxt == "NEEDS_REVIEW":
+                inc["status"] = "NEEDS_REVIEW"
+                self.store.put_incident(inc)
+                return inc
+        else:
+            raise Conflict("invalid transition", f"resume applies to ESCALATED or reopened (ATTRIBUTING) incidents, not {inc['status']}")
+        inc["status"] = "AWAITING_APPROVAL"
+        inc["approval"] = self._approval_window()
+        inc["owner"] = None
+        inc.pop("autonomy_override", None)
+        self.store.put_incident(inc)
+        self._event(iid, "approval_requested", actor=actor, note="resumed: the plan needs a human approval again")
+        return inc
+
+    def reopen(self, iid: str, actor: str, reason: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        lifecycle.check_transition(inc["status"], "ATTRIBUTING")   # only RESOLVED may be reopened
+        if not reason.strip():
+            raise Conflict("reason required", "a reopen must say why")
+        inc["reopens"] = [*(inc.get("reopens") or []), {"by": actor, "at": _now(), "reason": reason[:200],
+                                                        "original_closure": inc.get("closure")}]
+        inc["status"] = "ATTRIBUTING"
+        inc["recovery"], inc["remediation"], inc["outbox"] = None, None, None
+        inc["simulated_recovered"], inc["failed_recoveries"] = False, 0
+        self.store.put_incident(inc)
+        self._event(iid, "incident_reopened", actor=actor, note=f"RESOLVED -> ATTRIBUTING; original closure preserved: {reason[:160]}")
+        return inc
+
+    # ---------- 14C fail closed: no action unless the state store and audit trail are reachable ----------
+    def _fail_closed(self, iid: str, actor: str) -> None:
+        drill = (self.store.get_kv("audit_drill") or {}).get("down")
+        try:
+            if drill:
+                raise RuntimeError("audit trail unreachable (drill)")
+            self.store.ping()
+        except Exception as e:
+            raise Conflict("fail closed", f"remediation refused: the platform cannot reach its state store / audit trail "
+                                          f"({e}); analysis stays available read-only") from None
 
     def close(self, iid: str, actor: str) -> dict[str, Any]:
         inc = self._require(iid)
@@ -477,9 +706,17 @@ class IncidentService:
 
     # ---------- reads ----------
     def get(self, iid: str) -> Optional[dict[str, Any]]:
+        try:
+            self.sweep_approvals()
+        except Exception:
+            pass
         return self.store.get_incident(iid)
 
     def list(self, **f: Any) -> list[dict[str, Any]]:
+        try:
+            self.sweep_approvals()
+        except Exception:
+            pass
         return self.store.list_incidents(**f)
 
     def history(self, entity_id: str) -> list[dict[str, Any]]:

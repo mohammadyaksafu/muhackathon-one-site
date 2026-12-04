@@ -39,8 +39,9 @@ export const api = {
     req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "reject", reason }),
   // R17: the API writes an outbox row; the worker applies it. Wait for the worker
   // (up to waitMs) so callers usually get the applied incident; else the queued one.
-  execute: async (id: string, waitMs = 20000) => {
-    let inc = await req<Incident>("POST", `/incidents/${id}/actions`, { idempotency_key: `exec-${id}` });
+  // the key is stable per attempt (a double click is applied once) and new after a re-plan or reopen
+  execute: async (id: string, waitMs = 20000, attempt = "0") => {
+    let inc = await req<Incident>("POST", `/incidents/${id}/actions`, { idempotency_key: `exec-${id}-${attempt}` });
     const end = Date.now() + waitMs;
     while (["pending", "running"].includes(inc.outbox?.status ?? "") && Date.now() < end) {
       await new Promise((r) => setTimeout(r, 700));
@@ -51,6 +52,19 @@ export const api = {
   editPlan: (id: string, action: string, note: string) =>
     req<Incident>("POST", `/incidents/${id}/plan`, { action, note }),
   compensate: (id: string) => req<Incident>("POST", `/incidents/${id}/compensation`),
+  // R15 human checkpoints + R6 failure drill
+  takeOver: (id: string, reason: string) => req<Incident>("POST", `/incidents/${id}/takeover`, { reason }),
+  resume: (id: string, note = "") => req<Incident>("POST", `/incidents/${id}/resume`, { note }),
+  reopen: (id: string, reason: string) => req<Incident>("POST", `/incidents/${id}/reopen`, { reason }),
+  injectFault: (id: string, fault: string | null) => req<Incident>("POST", `/incidents/${id}/fault`, { fault }),
+  // R1 live objective, R15 approval timeout, 14C query paths + fail-closed drill
+  slo: () => req<any>("GET", "/slo"),
+  setObjective: (objective: number) => req<any>("PUT", "/slo/objective", { objective }),
+  clearObjective: () => req<any>("DELETE", "/slo/objective"),
+  setApprovalTimeout: (minutes: number) => req<any>("PUT", "/agent/approval-timeout", { minutes }),
+  queryPaths: () => req<any>("GET", "/telemetry/paths"),
+  pathDrill: (down: boolean) => req<any>("PUT", "/telemetry/paths/primary", { down }),
+  auditDrill: (down: boolean) => req<any>("PUT", "/admin/audit-drill", { down }),
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),

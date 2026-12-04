@@ -65,6 +65,8 @@ class Worker:
             try:
                 while self.run_once() and not _stop:
                     self.heartbeat()
+                for iid in self.svc.sweep_approvals():   # R15: an unanswered approval escalates
+                    print(f"[worker] approval timed out: {iid} escalated", flush=True)
             except Exception as e:  # store briefly locked/unavailable: keep going
                 print(f"[worker] error: {type(e).__name__}: {e}", flush=True)
             time.sleep(poll)

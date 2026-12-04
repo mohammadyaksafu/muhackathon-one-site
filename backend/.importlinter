@@ -1,0 +1,33 @@
+# Architecture test (docs/03-ARCHITECTURE.md): the domain core is pure.
+# Run from backend/:  lint-imports
+[importlinter]
+root_package = app
+include_external_packages = True
+
+[importlinter:contract:core-is-pure]
+name = The domain core (app.core) must not import adapters, the API, services or infrastructure
+type = forbidden
+source_modules =
+    app.core
+forbidden_modules =
+    app.adapters
+    app.api
+    app.service
+    app.agent
+    app.worker
+    app.telemetry
+    app.collect
+    app.query_paths
+    app.ml
+    fastapi
+    sqlite3
+    openai
+    anthropic
+
+[importlinter:contract:layers]
+name = Layers: API -> service -> core (never upwards)
+type = layers
+layers =
+    app.api
+    app.service
+    app.core

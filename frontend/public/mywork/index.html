@@ -75,7 +75,7 @@
 <header class="top"><div class="wrap">
   <div class="brand">CHA-BAGAN OPS AI <small>· my work</small></div>
   <nav class="jump">
-    <a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#evidence">Automated evidence</a>
+    <a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
   </nav>
 </div></header>
 
@@ -113,12 +113,16 @@
       <li><b>Scenario B:</b> the dashboard shows 14.2%, but 4,080 of those failures are canary traffic, so the real user-visible burn is about 7× (no page).</li>
       <li><b>Scenario D:</b> retried attempts are removed, so failures are not double-counted.</li>
       <li>Every exclusion shows its removed-request count, and the indicator is recomputed without each one.</li>
+      <li><b>Config, not constants:</b> change the objective live (Platform page or <code>PUT /slo/objective</code>). Every incident's indicator, budget, burn rate and ladder decisions are recomputed from the same stored data, on both API instances, with no restart and no re-ingest.</li>
     </ul>
     <div class="links">
       <a class="chip c" href="/#incidents/INC-B" target="_blank"><span class="k">console</span>INC-B canary</a>
       <a class="chip c" href="/#incidents/INC-D" target="_blank"><span class="k">console</span>INC-D retries</a>
       <a class="chip a" href="/api/docs#/incidents/get_incident_incidents__iid__get" target="_blank"><span class="k">api</span>GET /incidents/{iid}</a>
       <a class="chip a" href="/api/docs#/incidents/slo_slo_get" target="_blank"><span class="k">api</span>GET /slo (config)</a>
+      <a class="chip c" href="/#platform" target="_blank"><span class="k">console</span>Platform · change objective</a>
+      <a class="chip a" href="/api/docs#/incidents/set_objective_slo_objective_put" target="_blank"><span class="k">api</span>PUT /slo/objective</a>
+      <a class="chip a" href="/api/docs#/incidents/incident_indicator_incidents__iid__indicator_get" target="_blank"><span class="k">api</span>what-if indicator</a>
       <span class="chip v">verify_r1.py · all 8 scenarios match</span>
       <button class="chip" data-check="R1" type="button">▶ live check</button>
     </div>
@@ -205,14 +209,19 @@
     <ul>
       <li>Run the full chain on INC-A in the API docs: approve → execute → verification → closure → <b>RESOLVED</b>.</li>
       <li>History persists across restarts (shared SQLite volume).</li>
+      <li><b>Failure drill:</b> arm <code>no_recovery</code> on an incident. The 1st failed recovery re-plans and needs a new approval; the 2nd <b>escalates with an evidence bundle</b> (no loop). <code>remediation_error</code> retries up to the limit, then escalates.</li>
     </ul>
     <div class="links">
       <a class="chip c" href="/#incidents/INC-A" target="_blank"><span class="k">console</span>INC-A lifecycle</a>
       <a class="chip a" href="/api/docs#/incidents/verification_incidents__iid__verification_post" target="_blank"><span class="k">api</span>verification</a>
       <a class="chip a" href="/api/docs#/incidents/closure_incidents__iid__closure_post" target="_blank"><span class="k">api</span>closure</a>
+      <a class="chip a" href="/api/docs#/incidents/inject_fault_incidents__iid__fault_post" target="_blank"><span class="k">api</span>inject a remediation failure</a>
+      <span class="chip v">verify_controls.py · R6 drill</span>
       <button class="chip" data-check="R6" type="button">▶ live check (runs the full chain on INC-A)</button>
+      <button class="chip" data-check="R6b" type="button">▶ live check: failure drill on INC-C</button>
     </div>
     <div class="live" data-out="R6"></div>
+    <div class="live" data-out="R6b"></div>
   </article>
 
   <h2 class="sec" id="part2">Part II · R7–R14, R17</h2>
@@ -224,6 +233,7 @@
     <div class="what">All three signals go through an OTel Collector pipeline (memory_limiter, batch, resource, transform, tail sampling that keeps error traces). Injected pipeline faults are detected, and an outage is handled in a labelled degraded mode without double-counting.</div>
     <ul>
       <li>Faults: broken traceparent, split tail sampler, dropped exemplars, 90-second Collector outage.</li>
+      <li>The Collector runs next to the platform and feeds Tempo (traces), Loki (logs) and Prometheus (metrics). The platform exports its own spans to the same Collector.</li>
     </ul>
     <div class="links">
       <a class="chip c" href="/#collect" target="_blank"><span class="k">console</span>Collect</a>
@@ -312,7 +322,7 @@
   <article class="req" id="R13">
     <div class="rid">R13</div>
     <h3>Meta: the platform observes itself</h3>
-    <div class="what">A span for every pipeline stage, tool call and LLM call; Prometheus metrics; its own SLO and a dead-man's switch; the three 14B alerts (page burn, worker stall or queue age, self-heal controller revert) firing and clearing.</div>
+    <div class="what">A span for every pipeline stage, tool call and LLM call; Prometheus metrics; its own SLO and a dead-man's switch; the three 14B alerts (page burn, worker stall or queue age, self-heal controller revert) firing and clearing; a labelled degraded mode for each dependency (Collector, query backends, LLM, audit trail).</div>
     <div class="links">
       <a class="chip c" href="/#platform" target="_blank"><span class="k">console</span>Platform</a>
       <a class="chip a" href="/api/docs#/platform/meta_health_meta_health_get" target="_blank"><span class="k">api</span>GET /meta/health</a>
@@ -365,6 +375,7 @@
     <div class="what">observe → plan → act through typed tools (<code>query_metrics</code>, <code>list_changes</code>, <code>propose_plan</code>, <code>open_revert_pr</code>…). It never writes incident state directly. Autonomy levels L0–L3 and a kill switch that stops a running agent.</div>
     <ul>
       <li>The same action is held at L2 (dry run, asks the operator) and executed at L3 after the operator raises the level. An edited plan is executed with the edit recorded. Each trajectory can be replayed step by step.</li>
+      <li><b>Human checkpoints:</b> an approval that is not answered by its deadline <b>escalates</b> (never auto-approves); <b>take over</b> at any step (the agent drops to L0 for that incident); <b>resume</b> keeps the escalating reason; <b>reopen</b> takes RESOLVED back to ATTRIBUTING and keeps the original closure.</li>
     </ul>
     <div class="links">
       <a class="chip c" href="/#agent" target="_blank"><span class="k">console</span>Bounded Agent</a>
@@ -372,16 +383,22 @@
       <a class="chip a" href="/api/docs#/agent/agent_autonomy_agent_autonomy_put" target="_blank"><span class="k">api</span>autonomy</a>
       <a class="chip a" href="/api/docs#/agent/agent_kill_agent_kill_post" target="_blank"><span class="k">api</span>kill switch</a>
       <a class="chip a" href="/api/docs#/agent/agent_replay_agent_trajectories__tid__replay_post" target="_blank"><span class="k">api</span>replay latest</a>
+      <a class="chip a" href="/api/docs#/agent/approval_timeout_agent_approval_timeout_put" target="_blank"><span class="k">api</span>approval timeout</a>
+      <a class="chip a" href="/api/docs#/incidents/take_over_incidents__iid__takeover_post" target="_blank"><span class="k">api</span>take over</a>
+      <a class="chip a" href="/api/docs#/incidents/resume_incidents__iid__resume_post" target="_blank"><span class="k">api</span>resume</a>
+      <a class="chip a" href="/api/docs#/incidents/reopen_incidents__iid__reopen_post" target="_blank"><span class="k">api</span>reopen</a>
+      <button class="chip" data-check="R15b" type="button">▶ live check: take over → resume on INC-F</button>
       <span class="chip v">verify_part2.py · agent checks</span>
       <button class="chip" data-check="R15" type="button">▶ live check</button>
     </div>
     <div class="live" data-out="R15"></div>
+    <div class="live" data-out="R15b"></div>
   </article>
 
   <article class="req" id="R16">
     <div class="rid">R16</div>
     <h3>Guardrails as code, outside the model</h3>
-    <div class="what">INPUT: logs and commits are untrusted, and injection is flagged. TOOL: allowlist, schema-checked arguments, dry run and idempotency key. OUTPUT: JSON schema, and every cited evidence ID must exist. POLICY: the safety chain wins, and no model output can raise autonomy. BUDGET: steps, tool calls, wall clock, loop detection.</div>
+    <div class="what">INPUT: logs and commits are untrusted, and injection is flagged. TOOL: allowlist, schema-checked arguments, dry run and idempotency key. OUTPUT: JSON schema, and every cited evidence ID must exist. POLICY: the safety chain wins, and no model output can raise autonomy. BUDGET: steps, tool calls, tokens, wall clock and loop detection per run, plus executed actions per hour across the platform.</div>
     <ul>
       <li><b>Scenario Q:</b> an instruction hidden in a log line is ignored and flagged. <b>Scenario R:</b> faulty model outputs are rejected and the loop budget stops the agent.</li>
     </ul>
@@ -392,6 +409,31 @@
       <button class="chip" data-check="R16" type="button">▶ live check (runs Q and R)</button>
     </div>
     <div class="live" data-out="R16"></div>
+  </article>
+
+  <h2 class="sec" id="c14">Production shape · 14C and the architecture test</h2>
+  <p class="secnote">Independent paths, fail closed, and a pure domain core.</p>
+
+  <article class="req" id="C14">
+    <div class="rid">14C</div>
+    <h3>Two independent query paths, automatic failover, fail closed</h3>
+    <div class="what">Telemetry is queried through the Collector-fed backends (Prometheus, Loki, Tempo). If they fail, queries fail over automatically to the platform's local store, and the failover is shown. A failed primary is skipped for a bounded cool-down. Remediation is refused unless the state store and audit trail are reachable; analysis stays available read-only.</div>
+    <div class="links">
+      <a class="chip c" href="/#platform" target="_blank"><span class="k">console</span>Platform · Resilience</a>
+      <a class="chip a" href="/api/docs#/platform/telemetry_paths_telemetry_paths_get" target="_blank"><span class="k">api</span>GET /telemetry/paths</a>
+      <a class="chip a" href="/api/docs#/platform/telemetry_paths_drill_telemetry_paths_primary_put" target="_blank"><span class="k">api</span>failover drill</a>
+      <a class="chip a" href="/api/docs#/platform/audit_drill_admin_audit_drill_put" target="_blank"><span class="k">api</span>fail-closed drill</a>
+      <span class="chip v">verify_controls.py · 14C</span>
+      <button class="chip" data-check="C14" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="C14"></div>
+  </article>
+
+  <article class="req" id="ARCH">
+    <div class="rid">Arch</div>
+    <h3>Architecture test: the domain core is pure</h3>
+    <div class="what">import-linter contracts (<code>backend/.importlinter</code>): <code>app.core</code> imports no adapter, API, service, framework or database, and the layers run API → service → core only. Run <code>lint-imports</code> in <code>backend/</code>: 2 contracts kept, 0 broken.</div>
+    <div class="links"><span class="chip v">verify_controls.py · arch</span></div>
   </article>
 
   <h2 class="sec" id="scenarios">Scenarios A–R</h2>
@@ -422,6 +464,7 @@
       <tr><td><code>verify_chain.py</code></td><td>R2–R4 attribution, blast radius and safety chain for A–H</td><td class="pass">expected behaviour</td></tr>
       <tr><td><code>verify_part2.py</code></td><td>Scenarios I–R, kill switch, L2/L3, plan edits, trajectory replay</td><td class="pass">31 / 31</td></tr>
       <tr><td><code>verify_platform.py</code></td><td>R17 worker + outbox + leases, live adapter swap, real Git saga, Collector faults, own telemetry</td><td class="pass">31 / 31</td></tr>
+      <tr><td><code>verify_controls.py</code></td><td>R1 live objective, R6 failure drill, R15 timeout / take over / resume / reopen, R16 token + hourly budgets, 14C failover + fail closed, architecture contracts</td><td class="pass">29 / 29</td></tr>
       <tr><td><code>verify_learning.py</code></td><td>R14 learning from human decisions, correction reuse, never raises autonomy</td><td class="pass">15 / 15</td></tr>
       <tr><td><code>verify_scores.py</code></td><td>SLI / SLO / budget / burn, correlation, cosine similarity, decision trace</td><td class="pass">17 / 17</td></tr>
       <tr><td><code>verify_logs.py</code></td><td>Log Analyzer root cause, goal, pages, causal chain, injection flag</td><td class="pass">19 / 19</td></tr>
@@ -513,6 +556,43 @@
       steps.push(`close → ${c.status} · budget consumed ${c.closure.budget_consumed_fraction}`);
       return steps.join("\n");
     },
+    async R6b() {
+      await post("/ingest/C");
+      const steps = [];
+      let i = await post("/incidents/INC-C/fault", { fault: "no_recovery" });
+      steps.push(`armed no_recovery on INC-C (${i.status})`);
+      for (let n = 1; n <= 2; n++) {
+        if (i.status === "ESCALATED") break;
+        if (i.status === "AWAITING_APPROVAL") i = await post("/incidents/INC-C/approvals", { decision: "approve" });
+        i = await post("/incidents/INC-C/actions", { idempotency_key: `mywork-drill-${Date.now()}-${n}` });
+        for (let k = 0; k < 10 && i.status === "EXECUTING"; k++) { await new Promise((r) => setTimeout(r, 800)); i = await incident("INC-C"); }
+        i = await post("/incidents/INC-C/verification");
+        steps.push(`attempt ${n}: verify → ${i.status}`);
+      }
+      const esc = (i.escalations || []).slice(-1)[0] || {};
+      if (esc.evidence_bundle) steps.push(`escalated with evidence bundle: ${esc.evidence_bundle.evidence.length} evidence refs, ${esc.evidence_bundle.attempts.length} attempts`);
+      await post("/incidents/INC-C/fault", { fault: null });
+      steps.push("fault cleared");
+      return steps.join("\n");
+    },
+    async R15b() {
+      await post("/ingest/F");
+      const out = [];
+      let i = await incident("INC-F");
+      out.push(`INC-F ${i.status} · approval deadline ${i.approval ? new Date(i.approval.deadline).toLocaleTimeString() : "n/a"} (${i.approval ? i.approval.timeout_minutes : "?"} min, on timeout: ${i.approval ? i.approval.on_timeout : "?"})`);
+      i = await post("/incidents/INC-F/takeover", { reason: "judge took over from /mywork" });
+      out.push(`take over → ${i.status} · owner ${i.owner.by} · agent ${i.autonomy_override} for this incident`);
+      i = await post("/incidents/INC-F/resume", { note: "handing back" });
+      out.push(`resume → ${i.status} · escalating reason kept: "${(i.resumed.slice(-1)[0] || {}).escalation_reason}"`);
+      return out.join("\n");
+    },
+    async C14() {
+      const p = await get("/telemetry/paths");
+      const m = await get("/meta/health");
+      return [...p.paths.map((x) => `${x.signal}: ${x.used}${x.used === "primary" ? ` (${x.primary.sample || "ok"})` : ` (primary: ${x.primary.error})`}`),
+        `failovers so far: ${p.failovers_total}`,
+        ...(m.degraded_modes || []).map((d) => `${d.degraded ? "degraded" : "ok"} · ${d.dependency}: ${d.mode}`)].join("\n");
+    },
     async R7() {
       const s = await get("/collect/status");
       return `Collector ${s.collector_url} · reachable=${s.collector_reachable} · mode: ${s.mode}${s.degraded ? " (labelled degraded mode: data buffered, nothing double-counted)" : ""}`;
@@ -562,7 +642,9 @@
     },
     async R16() {
       const q = await post("/agent/run/Q"), r = await post("/agent/run/R");
-      return [`Q: injection flagged=${q.injection_flagged} · ${q.stopped_reason}`, `R: ${r.stopped_reason}`].join("\n");
+      const cfg = await get("/agent/config");
+      return [`Q: injection flagged=${q.injection_flagged} · ${q.stopped_reason}`, `R: ${r.stopped_reason}`,
+        `budgets: ${Object.entries(cfg.budgets).map(([k, v]) => `${k} ${v}`).join(" · ")} · this run used ${r.tokens} tokens`].join("\n");
     },
     async R17() {
       const seen = [];
@@ -588,9 +670,9 @@
   document.getElementById("runAll").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget, st = document.getElementById("status");
     btn.disabled = true;
-    const ids = Object.keys(CHECKS).filter((k) => k !== "R6");
+    const ids = Object.keys(CHECKS).filter((k) => !["R6", "R6b", "R15b"].includes(k));
     for (const [i, id] of ids.entries()) { st.textContent = `running ${id} (${i + 1}/${ids.length})…`; await run(id); }
-    st.textContent = "done (R6 runs the full write chain; press its button to run it)";
+    st.textContent = "done (the R6 chain, the R6 drill and the R15 take-over change data: press their own buttons)";
     btn.disabled = false;
   });
 })();

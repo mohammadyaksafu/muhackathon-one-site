@@ -68,6 +68,8 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 | Part I chain (R2–R4) | `python -I backend/scripts/verify_chain.py` | expected behaviour for A–H |
 | Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 31/31 checks pass |
 | Platform: worker + outbox, live adapter swap, Git saga, own OTLP traces | `python -I backend/scripts/verify_platform.py` | 31/31 checks pass |
+| Human controls and drills: R1 live objective, R6 failed-remediation escalation, R15 approval timeout / take over / resume / reopen, R16 token + hourly budgets, 14C failover + fail closed, architecture contracts | `python -I backend/scripts/verify_controls.py` | 29/29 checks pass |
+| Architecture test: the domain core imports no adapter or framework | `cd backend && lint-imports` | 2 contracts kept, 0 broken |
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 | Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
 | Scores & decision trace (SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity) | `python -I backend/scripts/verify_scores.py` | 17/17 checks pass |
@@ -108,14 +110,15 @@ SLO objective, exclusions and page thresholds live in `backend/config/slo.yaml`;
 ### 7.2 Run the whole thing (Docker — R17 topology)
 
 ```bash
-docker compose up --build -d          # frontend + api-1 + api-2 + nginx load balancer
+docker compose up --build -d          # frontend + api-1 + api-2 + nginx LB + worker + OTel Collector, Prometheus, Loki, Tempo
 # console      http://localhost:4000
 # API (via LB) http://localhost:8080   (X-Served-By header shows which instance answered)
 docker compose logs -f
 docker compose down                   # stop   (add -v to also wipe the shared data volume)
 
-# the real OpenTelemetry stack for R7 (collector, Prometheus, Loki, Tempo, Grafana :3000)
-docker compose -f backend/stack/docker-compose.yml up -d
+# the OpenTelemetry Collector and its backends (R7) start with the app (internal ports only).
+# The standalone stack with Grafana on :3000 is still available for local exploring:
+#   docker compose -f backend/stack/docker-compose.yml up -d
 
 # R17 failover demo: the console keeps working while one API instance is down
 docker compose stop api-1   &&   docker compose start api-1
@@ -257,11 +260,12 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 
 - **Remediation is simulated.** Actions (roll_back, revert PR, etc.) are recorded with idempotency keys and verified against the fixtures; nothing is applied to a real cluster or Git remote.
 - **Fixtures bound some Part II checks.** Scenario N's fixture has a single route, so *"blast radius limited to those routes"* is not checked beyond the latency-vs-availability split; scenario O's fixture has no per-service alert stream, so *"one incident"* is checked as *one upstream cause*. Organiser-held calibration ground truth is not in the repo.
-- **Agentic checks**: the kill switch is verified automatically; *L2→L3 level change*, *edited plan executed with the edit recorded* and *trajectory replay* are demonstrated in the console but not yet in `verify_part2.py`.
+- **Approval timeout** (10 min by default, `PUT /agent/approval-timeout`) is real: an incident left waiting for approval on the live server escalates when the time runs out. Re-ingest it (`POST /ingest/{scenario}`) or press *Resume* to bring it back.
+- **Agent token budget** counts the tokens of tool arguments and results (about 4 characters each); the agent's own steps do not call the LLM, so this is an estimate rather than a provider bill.
 - **Storage**: shared SQLite is fine for the demo and for two API instances; swap to Postgres for real load.
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
 - **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
-- **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. No OpenTelemetry Collector runs on the server, so the *Collect* page reports it as down there.
+- **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. The Collector and its backends run inside the compose network with no published ports, so Grafana is not exposed there.
 - **Local ML** (M2) is trained on phrasings we wrote, not real customer logs: 73% macro-F1 on unseen wording, so it never decides alone. Weakest classes are `dns_error`, `no_healthy_upstream` and `none`. The API image is about 150 MB larger (onnxruntime + model).
 - **Reinforcement learning** is a small tabular bandit learned only from demo decisions; with few samples it changes little, and it is deliberately limited to making decisions more conservative. `POST /reset` keeps what was learned; `POST /learn/reset` (or *Analysis → reset learning*) clears it.
 - **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.

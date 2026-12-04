@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BrainCircuit, CheckCircle2, CircleSlash, Crosshair, Gauge, GitMerge, History, Inbox, MessageSquareText, Pencil, RotateCcw,
-  Search, ShieldCheck, Siren, Target, ThumbsDown, ThumbsUp, Undo2, XCircle, Zap,
+  Hand, Play, Search, ShieldCheck, Siren, Target, ThumbsDown, ThumbsUp, Timer, Undo2, XCircle, Zap,
 } from "lucide-react";
 import { api } from "../api";
 import { can, useAuth } from "../auth";
@@ -318,14 +318,19 @@ export function Detail({ inc, role, act, onAsk }: {
         <div className="mt-5 flex flex-wrap gap-2 border-t border-line/60 pt-4">
           <ActBtn primary show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "approve")} onClick={() => act(() => api.approve(inc.id), "Approved")}>Approve</ActBtn>
           <ActBtn show={inc.status === "AWAITING_APPROVAL"} ok={can(role, "reject")} onClick={() => act(() => api.reject(inc.id, "operator rejected"), "Rejected")}>Reject</ActBtn>
-          <ActBtn show={inc.status === "EXECUTING"} ok={can(role, "execute")} onClick={() => act(() => api.execute(inc.id), "Executed (idempotent)")}>Execute</ActBtn>
+          <ActBtn show={inc.status === "EXECUTING"} ok={can(role, "execute")} onClick={() => act(() => api.execute(inc.id, 20000, `${inc.failed_recoveries ?? 0}.${inc.reopens?.length ?? 0}`), "Executed (idempotent)")}>Execute</ActBtn>
           <ActBtn show={inc.status === "VERIFYING"} ok={can(role, "verify")} onClick={() => act(() => api.verify(inc.id), "Verified recovery")}>Verify recovery</ActBtn>
           <ActBtn show={inc.status === "VERIFYING" && verified} ok={can(role, "close")} onClick={() => act(() => api.close(inc.id), "Incident resolved")}>Close</ActBtn>
+          {inc.status !== "RESOLVED" && !inc.owner && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.takeOver(inc.id, "operator took over from the console"), "You own this incident · agent at L0")}><Hand size={14} className="mr-1 inline" />Take over</ActBtn>}
+          {["ESCALATED", "ATTRIBUTING"].includes(inc.status) && <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.resume(inc.id, "resumed from the console"), "Resumed · waiting for approval")}><Play size={14} className="mr-1 inline" />Resume</ActBtn>}
+          {inc.status === "RESOLVED" && <ActBtn show ok={can(role, "approve")} onClick={() => { const r = window.prompt("Why reopen this incident?", "the errors came back after closure"); if (r) act(() => api.reopen(inc.id, r), "Reopened · back to attribution"); }}><RotateCcw size={14} className="mr-1 inline" />Reopen</ActBtn>}
           {!can(role, "approve") && <span className="self-center text-xs text-slate-500">read-only role: actions disabled</span>}
           {ob && <span className={`chip ml-auto self-center ${["pending", "running"].includes(ob.status) ? "border-sev2/50 text-sev2" : ob.status === "failed" ? "border-sev1/50 text-sev1" : "border-good/40 text-good"}`}>
             outbox · {ob.action} · {ob.status}{["pending", "running"].includes(ob.status) ? " — waiting for the worker" : ob.worker ? ` by ${ob.worker}` : ""}</span>}
         </div>
       </Card>
+
+      <HumanControls inc={inc} role={role} act={act} />
 
       {rem && <Card title="R5 / R11 · Remediation applied" subtitle={rem.detail} icon={<GitMerge size={16} />} i={6}
         right={<span className={`chip ${rem.adapter === "git_pr" ? "border-accent/50 text-accent-soft" : "border-line text-slate-400"}`}>{rem.adapter}{rem.simulated ? " · simulated" : ""}</span>}>
@@ -409,6 +414,45 @@ export function Detail({ inc, role, act, onAsk }: {
       </Card>
       <div className="flex items-center justify-center gap-2 pb-4 text-[11px] text-slate-600"><Siren size={12} /> incidents close only after a human confirms a verified recovery</div>
     </div>
+  );
+}
+
+// R15 approval deadline, take-over, escalations (with R6 evidence bundle), reopen history, R6 failure drill
+function HumanControls({ inc, role, act }: { inc: Incident; role?: string; act: (fn: () => Promise<Incident>, msg: string) => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const ap = inc.approval;
+  const left = ap && inc.status === "AWAITING_APPROVAL" ? Math.max(0, new Date(ap.deadline).getTime() - now) : null;
+  const esc = inc.escalations ?? [];
+  const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
+  return (
+    <Card title="Human control (R15) · failure drill (R6)" icon={<Hand size={16} />}
+      subtitle="approvals time out to a human, never to auto-approve · take over at any step · reopen keeps the original closure">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-2 text-xs">
+          {left !== null && <div className={`rounded-lg border px-3 py-2 ${left < 60000 ? "border-sev1/50 bg-sev1/10 text-sev1" : "border-sev2/40 bg-sev2/10 text-sev2"}`}>
+            <Timer size={13} className="mr-1 inline" />approval deadline in <b>{mmss(left)}</b> ({ap!.timeout_minutes} min) — on timeout: <b>escalate</b>, never auto-approve</div>}
+          {ap?.timed_out_at && <div className="text-sev1">approval timed out at {new Date(ap.timed_out_at).toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka" })} → escalated</div>}
+          {inc.owner && <div className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-accent-soft">owned by <b>{inc.owner.by}</b> since {new Date(inc.owner.at).toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka" })} (took over at {inc.owner.from_status}) · agent at <b>L0</b> for this incident{inc.owner.reason ? ` · ${inc.owner.reason}` : ""}</div>}
+          {(inc.failed_recoveries ?? 0) > 0 && <div className="text-sev2">failed recoveries: {inc.failed_recoveries} (the 2nd one escalates; no loop)</div>}
+          {esc.length > 0 && <div><div className="label mb-1">escalations</div>{esc.slice(-4).map((e, k) => (
+            <div key={k} className="mb-1 rounded-lg bg-ink-900/60 px-2.5 py-1.5"><span className="text-slate-300">{e.reason}</span>
+              {e.evidence_bundle && <div className="mt-0.5 text-slate-500">evidence bundle: {e.evidence_bundle.evidence?.length ?? 0} evidence refs · {e.evidence_bundle.attempts?.length ?? 0} attempts · cause {e.evidence_bundle.cause?.object_kind}/{e.evidence_bundle.cause?.object_name}</div>}</div>))}</div>}
+          {(inc.reopens ?? []).length > 0 && <div><div className="label mb-1">reopened</div>{inc.reopens!.map((r, k) => <div key={k} className="text-slate-400">{r.by}: {r.reason} · original closure by {r.original_closure?.by ?? "?"} kept</div>)}</div>}
+          {left === null && !inc.owner && !esc.length && !(inc.reopens ?? []).length && <div className="text-slate-500">no human checkpoint pending</div>}
+        </div>
+        <div className="text-xs">
+          <div className="label mb-1">R6 failure drill — make this incident's next remediation fail</div>
+          <div className="flex flex-wrap gap-1.5">
+            {[["no_recovery", "fix applies, indicator does not recover"], ["remediation_error", "remediation call errors"]].map(([f, d]) => (
+              <button key={f} title={d} disabled={!can(role, "seed")} onClick={() => act(() => api.injectFault(inc.id, f), `Injected: ${f}`)}
+                className={`btn py-1 text-xs ${inc.injected_fault === f ? "border-sev1/60 bg-sev1/15 text-white" : ""}`}>{f}</button>))}
+            {inc.injected_fault && <button className="btn py-1 text-xs" disabled={!can(role, "seed")} onClick={() => act(() => api.injectFault(inc.id, null), "Fault cleared")}>clear</button>}
+          </div>
+          <div className="mt-2 text-slate-500">{inc.injected_fault ? <span className="text-sev1">armed: {inc.injected_fault}. </span> : null}Then approve → execute → verify. The 1st failure re-plans; the 2nd escalates with the evidence bundle.</div>
+        </div>
+      </div>
+    </Card>
   );
 }
 

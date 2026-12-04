@@ -6,6 +6,7 @@
 #   docker compose down               # stop (add -v to also wipe the demo data)
 #
 #   browser ──> frontend :4000 ──/api──> lb :8080 ──> api-1 | api-2 ──> shared SQLite volume
+#   api/worker ──OTLP──> otel-collector ──> tempo (traces) | loki (logs) | prometheus (metrics)   [R7, R13]
 #                                                                       ^
 #                                               worker (outbox) ────────┘
 #
@@ -45,7 +46,10 @@ services:
     environment:
       - INSTANCE=api-1
       - CHA_WORKER=external
-      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+      - CHA_COLLECTOR_URL=http://otel-collector:4318
+      - CHA_PROM_URL=http://prometheus:9090
+      - CHA_LOKI_URL=http://loki:3100
+      - CHA_TEMPO_URL=http://tempo:3200
 
   api-2:
     <<: *api
@@ -53,7 +57,10 @@ services:
     environment:
       - INSTANCE=api-2
       - CHA_WORKER=external
-      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+      - CHA_COLLECTOR_URL=http://otel-collector:4318
+      - CHA_PROM_URL=http://prometheus:9090
+      - CHA_LOKI_URL=http://loki:3100
+      - CHA_TEMPO_URL=http://tempo:3200
 
   worker:
     <<: *api
@@ -63,7 +70,10 @@ services:
     environment:
       - INSTANCE=worker
       - CHA_WORKER=external
-      - CHA_COLLECTOR_URL=http://host.docker.internal:4318
+      - CHA_COLLECTOR_URL=http://otel-collector:4318
+      - CHA_PROM_URL=http://prometheus:9090
+      - CHA_LOKI_URL=http://loki:3100
+      - CHA_TEMPO_URL=http://tempo:3200
     healthcheck:
       test: ["CMD", "python", "-c", "import sqlite3,json,sys,datetime as d; r=sqlite3.connect('/app/data/cha_bagan.db').execute(\"select v from kv where k='worker_heartbeat'\").fetchone(); a=(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(json.loads(r[0])['at'])).total_seconds() if r else 99; sys.exit(0 if a<15 else 1)"]
       interval: 10s
@@ -93,6 +103,40 @@ services:
       - "4000:80"
     depends_on:
       - lb
+
+  # ---- R7: the real OpenTelemetry Collector and one backend per signal (internal only; no host ports) ----
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: cha-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./backend/stack/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
+    mem_limit: 640m
+    depends_on: [tempo, loki]
+
+  prometheus:                     # metrics backend (+ scrapes both API instances: R13)
+    image: prom/prometheus:v2.54.1
+    container_name: cha-prometheus
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=3d",
+              "--web.enable-remote-write-receiver"]
+    volumes: ["./backend/deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    mem_limit: 384m
+
+  loki:                           # logs backend
+    image: grafana/loki:3.2.0
+    container_name: cha-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    mem_limit: 384m
+
+  tempo:                          # traces backend
+    image: grafana/tempo:2.6.0
+    container_name: cha-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["./backend/stack/tempo.yaml:/etc/tempo.yaml:ro"]
+    mem_limit: 384m
 
 volumes:
   appdata:

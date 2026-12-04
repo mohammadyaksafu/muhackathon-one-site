@@ -50,6 +50,14 @@ export interface Incident {
   ai_at_work?: any;
   outbox?: { key: string; kind: string; status: string; action: string; queued_at?: string; done_at?: string; worker?: string; queued_by?: string } | null;
   remediation?: any;
+  approval?: { requested_at: string; timeout_minutes: number; deadline: string; on_timeout: string; timed_out_at?: string } | null;
+  escalations?: { at: string; reason: string; evidence_bundle?: any }[];
+  owner?: { by: string; at: string; reason: string; from_status: string } | null;
+  reopens?: { by: string; at: string; reason: string; original_closure: any }[];
+  resumed?: { by: string; at: string; escalation_reason: string; note: string }[];
+  failed_recoveries?: number;
+  injected_fault?: string | null;
+  autonomy_override?: string;
 }
 
 export interface Learning {

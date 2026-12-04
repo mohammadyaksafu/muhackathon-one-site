@@ -26,7 +26,7 @@ from app.core.lifecycle import InvalidTransition
 from app import telemetry
 from app import worker as _worker
 from app.api import openapi_docs as D
-from app.api.openapi_docs import (AdapterPort, AdvScenario, AgentScenario, CollectScenario, EntityId, Fault,
+from app.api.openapi_docs import (AdapterPort, ObjectiveQ, AdvScenario, AgentScenario, CollectScenario, EntityId, Fault,
                                   IncidentId, LimitQ, PaceQ, PartIScenario, SagaScenario, SampleName,
                                   ServiceQ, SeverityQ, StatusQ, TrajectoryId)
 
@@ -177,7 +177,35 @@ def services():
 
 @app.get("/slo")
 def slo():
-    return load_slo()
+    """The effective SLO config: config/slo.yaml re-read live, plus the operator's override."""
+    return {**svc.slo, "override": svc.slo_override() or None}
+
+
+@app.put("/slo/objective")
+def set_objective(body: dict[str, Any] = Body(default={}, openapi_examples=D.OBJECTIVE),
+                  user: dict = Depends(require("configure"))):
+    """R1: change the objective live. Every incident's indicator, budget, burn rate and ladder
+    decisions are recomputed from the same stored data: no code change, no restart, no re-ingest."""
+    try:
+        obj = float(body.get("objective"))
+    except (TypeError, ValueError):
+        return _error("INVALID", 422, "objective is required", "send {objective: 0.99}")
+    return svc.set_objective(obj, actor=user.get("sub", "operator"), service=str(body.get("service") or "payments-api"))
+
+
+@app.delete("/slo/objective")
+def clear_objective(user: dict = Depends(require("configure"))):
+    """Drop the live override; config/slo.yaml applies again (and everything is recomputed)."""
+    return svc.clear_objective(actor=user.get("sub", "operator"))
+
+
+@app.get("/incidents/{iid}/indicator")
+def incident_indicator(iid: IncidentId, objective: ObjectiveQ = None, user: dict = Depends(require("read"))):
+    """What-if: recompute this incident's indicator at another objective from the stored data (nothing is written)."""
+    inc = svc.get(iid)
+    if inc is None:
+        raise NotFound("incident", iid)
+    return {"stored": inc.get("indicator"), "recomputed": svc.indicator_for(inc, objective)}
 
 
 @app.get("/scenarios")
@@ -252,6 +280,58 @@ def compensation(iid: IncidentId, user: dict = Depends(require("execute"))):
     return inc
 
 
+@app.post("/incidents/{iid}/fault")
+def inject_fault(iid: IncidentId, body: dict[str, Any] = Body(default={}, openapi_examples=D.FAULT),
+                 user: dict = Depends(require("seed"))):
+    """R6 failure drill: make this incident's next remediation fail (`no_recovery` or
+    `remediation_error`); `null` clears it. The platform must escalate, not loop."""
+    return svc.inject_fault(iid, body.get("fault"), actor=user.get("sub", "operator"))
+
+
+@app.post("/incidents/{iid}/takeover")
+def take_over(iid: IncidentId, body: dict[str, Any] = Body(default={}, openapi_examples=D.TAKEOVER),
+              user: dict = Depends(require("approve"))):
+    """R15 human checkpoint: a person takes over at any step; the agent drops to L0 for this incident."""
+    return svc.take_over(iid, actor=user.get("sub", "operator"), reason=str(body.get("reason", "")))
+
+
+@app.post("/incidents/{iid}/resume")
+def resume(iid: IncidentId, body: dict[str, Any] = Body(default={}, openapi_examples=D.RESUME),
+           user: dict = Depends(require("approve"))):
+    """ESCALATED -> PLANNING (escalating reason preserved) or a reopened incident back through
+    attribution; the plan then waits for a human approval again."""
+    return svc.resume(iid, actor=user.get("sub", "operator"), note=str(body.get("note", "")))
+
+
+@app.post("/incidents/{iid}/reopen")
+def reopen(iid: IncidentId, body: dict[str, Any] = Body(default={}, openapi_examples=D.REOPEN),
+           user: dict = Depends(require("approve"))):
+    """RESOLVED -> ATTRIBUTING; the original closure and the reopen reason are preserved."""
+    return svc.reopen(iid, actor=user.get("sub", "operator"), reason=str(body.get("reason", "")))
+
+
+@app.put("/agent/approval-timeout")
+def approval_timeout(body: dict[str, Any] = Body(default={}, openapi_examples=D.APPROVAL_TIMEOUT),
+                     user: dict = Depends(require("configure"))):
+    """R15: an approval that is not answered in time escalates; it never auto-approves."""
+    try:
+        minutes = float(body.get("minutes"))
+    except (TypeError, ValueError):
+        return _error("INVALID", 422, "minutes is required", "send {minutes: 1}")
+    return svc.set_approval_timeout(minutes, actor=user.get("sub", "operator"))
+
+
+@app.put("/admin/audit-drill")
+def audit_drill(body: dict[str, Any] = Body(default={}, openapi_examples=D.AUDIT_DRILL),
+                user: dict = Depends(require("configure"))):
+    """14C fail-closed drill: pretend the audit trail is unreachable. Remediation is refused;
+    analysis keeps working read-only."""
+    down = bool(body.get("down", True))
+    svc.store.set_kv("audit_drill", {"down": down, "by": user.get("sub")})
+    svc.store.add_event("platform", "audit_drill", actor=user.get("sub"), note=f"audit trail drill: {'DOWN' if down else 'restored'}")
+    return {"audit_trail_down": down, "mode": "read-only degraded (actions refused)" if down else "normal"}
+
+
 # ---- R17: worker + outbox ----
 @app.get("/worker/status")
 def worker_status(user: dict = Depends(require("read"))):
@@ -308,7 +388,7 @@ def history(entity_id: EntityId, user: dict = Depends(require("read"))):
 # ---- R15/R16: bounded agent ----
 def _agent_cfg() -> dict:
     cfg = dict(load_agent())
-    slo = load_slo()
+    slo = svc.slo
     cfg["_slo"] = {
         "objective": service_objective(slo),
         "exclusions": exclusion_cfg(slo),
@@ -363,6 +443,19 @@ def agent_autonomy(body: dict[str, Any] = Body(default={}, openapi_examples=D.AU
     return {"level": lvl, "before": before}
 
 
+def _agent_actions_last_hour() -> int:
+    """R16 BUDGET: executed agent actions in the last hour, platform-wide (shared store)."""
+    cutoff = time.time() - 3600
+    return sum(1 for t in (svc.store.get_kv("agent_actions") or {}).get("at", []) if t >= cutoff)
+
+
+def _record_agent_action(key: str) -> None:
+    cutoff = time.time() - 3600
+    st = svc.store.get_kv("agent_actions") or {}
+    svc.store.set_kv("agent_actions", {"at": [t for t in st.get("at", []) if t >= cutoff] + [time.time()]})
+    svc.store.add_event("platform", "agent_action_executed", actor="agent", note=f"L3 action {key}")
+
+
 def _killed() -> bool:
     return bool((svc.store.get_kv("agent_kill") or {}).get("on"))
 
@@ -375,9 +468,11 @@ def agent_run(scenario: AgentScenario, pace_ms: PaceQ = 0, user: dict = Depends(
     if lvl == "L3" and not can(user.get("role", ""), "execute"):
         lvl = "L2"  # a read-only user can watch the agent, never let it act
     pace = max(0, min(int(pace_ms), 1500)) / 1000
-    agent = BoundedAgent(_agent_cfg(), kill_switch=_killed(), autonomy=lvl,
+    owned = (svc.get(f"INC-{scenario}") or {}).get("autonomy_override") == "L0"   # a human took this incident over
+    agent = BoundedAgent(_agent_cfg(), kill_switch=_killed() or owned, autonomy=lvl,
                          kill_check=_killed,  # checked before EVERY tool call: stops a running agent
-                         on_step=(lambda _st: time.sleep(pace)) if pace else None)
+                         on_step=(lambda _st: time.sleep(pace)) if pace else None,
+                         actions_last_hour=_agent_actions_last_hour, on_action=_record_agent_action)
     traj = agent.run(scenario).to_dict()
     svc.store.put_trajectory(traj["id"], traj)
     return traj
@@ -573,7 +668,29 @@ def verify_cause_symptom(scenario: AdvScenario, user: dict = Depends(require("re
 def meta_health(user: dict = Depends(require("read"))):
     w = _worker.status(svc)
     tel = {"export": telemetry.export_state(), "recent_traces": len(telemetry.traces(svc.store, 200))}
-    return _an.meta_health(svc.list(), worker_ok=not w["stalled"], worker=w, telemetry_info=tel)
+    out = _an.meta_health(svc.list(), worker_ok=not w["stalled"], worker=w, telemetry_info=tel)
+    out["degraded_modes"] = _degraded_modes(tel)
+    return out
+
+
+def _degraded_modes(tel: dict) -> list[dict]:
+    """R13: every backend the platform depends on, with a labelled degraded mode when it is down."""
+    reach = (tel.get("export") or {}).get("collector_reachable")
+    rp = svc.adapters.describe()["ports"]["reasoning"]
+    qp = (svc.store.get_kv("query_paths") or {})
+    used = {k: v.get("last_used") for k, v in (qp.get("signals") or {}).items()}
+    drill = bool((svc.store.get_kv("audit_drill") or {}).get("down"))
+    llm_down = rp["selected"] == "llm" and not str(rp.get("active_name", "")).startswith("llm")  # no key / unreachable -> rules
+    return [
+        {"dependency": "OpenTelemetry Collector", "degraded": reach is False,
+         "mode": "spans kept locally and retried; collect ingests locally (labelled degraded)" if reach is False else "healthy"},
+        {"dependency": "query backends (Prometheus / Loki / Tempo)", "degraded": "backup" in used.values() or bool(qp.get("primary_down_drill")),
+         "mode": f"failover to the local store for {[k for k, v in used.items() if v == 'backup']}" if "backup" in used.values() else "primary path in use"},
+        {"dependency": "LLM", "degraded": llm_down,
+         "mode": "rules fallback answers (labelled 'rules(fallback)')" if llm_down else f"reasoning adapter: {rp.get('active_name')}"},
+        {"dependency": "state store / audit trail", "degraded": drill,
+         "mode": "read-only: every remediation refused (fail closed)" if drill else "healthy"},
+    ]
 
 
 # ---- R13: the platform's own telemetry ----
@@ -593,6 +710,26 @@ def metrics():
 def telemetry_traces(limit: LimitQ = 40, user: dict = Depends(require("read"))):
     return {"traces": telemetry.traces(svc.store, 600)[: max(1, min(limit, 100))],
             "export": telemetry.export_state()}
+
+
+# ---- 14C: two independent query paths with automatic failover ----
+from app.query_paths import QueryPaths
+_paths = QueryPaths(svc.store)
+
+
+@app.get("/telemetry/paths")
+def telemetry_paths(user: dict = Depends(require("read"))):
+    """Query each signal through the primary path (Prometheus / Loki / Tempo); fall back to the
+    local store automatically and show the failover."""
+    return _paths.status()
+
+
+@app.put("/telemetry/paths/primary")
+def telemetry_paths_drill(body: dict[str, Any] = Body(default={}, openapi_examples=D.PATH_DRILL),
+                          user: dict = Depends(require("configure"))):
+    """Failover drill: switch the primary query path off (or back on)."""
+    _paths.drill(bool(body.get("down", True)), actor=user.get("sub", "operator"))
+    return _paths.status()
 
 
 @app.get("/telemetry/metrics")
@@ -671,7 +808,7 @@ def logs_analyze(body: dict[str, Any] = Body(default={}, openapi_examples=D.LOGS
         return _error("INVALID", 422, "content is required", "send {filename, content} with the log text")
     if len(content.encode("utf-8", "ignore")) > _logs.MAX_BYTES:
         return _error("TOO_LARGE", 413, "log too large", f"limit is {_logs.MAX_BYTES // (1024 * 1024)} MB; upload a time window around the incident")
-    slo = load_slo()
+    slo = svc.slo
     rep = _logs.analyze(content, filename=str(body.get("filename") or "upload.log")[:120],
                         objective=float(body.get("objective") or service_objective(slo)),
                         page_threshold=page_threshold(slo))

@@ -29,6 +29,7 @@ burn_rate_ladder:             # Section 5, R1 (fixed tiers). Long and short wind
 
 safety:
   human_change_hold_minutes: 30
+  max_failed_recoveries: 2    # R6: the 2nd remediation that fails to restore the indicator escalates (never loops)
   emergency_pattern: "^EMERGENCY-"
   self_heal_controllers:
     - { name: argocd, path: infra/mesh, self_heal: true }

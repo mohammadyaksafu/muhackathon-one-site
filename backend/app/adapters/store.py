@@ -177,6 +177,10 @@ class Store:
         rows = self._conn().execute("SELECT signal, COUNT(*) c FROM collected GROUP BY signal").fetchall()
         return {r["signal"]: r["c"] for r in rows}
 
+    def ping(self) -> None:
+        """Raise if the store (and its history table, the audit trail) cannot be read."""
+        self._conn().execute("SELECT 1 FROM history LIMIT 1").fetchall()
+
     def set_kv(self, k: str, v: dict) -> None:
         self._conn().execute("REPLACE INTO kv (k,v) VALUES (?,?)", (k, json.dumps(v))); self._conn().commit()
 

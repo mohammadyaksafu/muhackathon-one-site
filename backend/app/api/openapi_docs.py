@@ -177,6 +177,10 @@ SeverityQ = Annotated[str | None, Query(description="Filter by severity, `SEV-1`
 ServiceQ = Annotated[str | None, Query(description="Filter by service, e.g. `payments-api`.")]
 PaceQ = Annotated[int, Query(ge=0, le=1500, description="Delay between agent steps in ms (0 = as fast as possible).")]
 LimitQ = Annotated[int, Query(ge=1, le=100, description="Number of recent traces to return.")]
+ObjectiveQ = Annotated[float | None, Query(gt=0.5, lt=1.0, description="Objective to evaluate, e.g. `0.99` (default: the configured one).",
+                                           openapi_examples={"99%": {"summary": "99% (looser)", "value": 0.99},
+                                                             "99.9%": {"summary": "99.9% (configured)", "value": 0.999},
+                                                             "99.99%": {"summary": "99.99% (stricter)", "value": 0.9999}})]
 
 
 # ---------------- request bodies ----------------
@@ -256,6 +260,37 @@ LOGS = {
     "with_llm": _ex("DB pool exhausted, with the LLM interpretation (rules fallback if no key)",
                     {"filename": "ledger-db-pool-exhausted.log",
                      "content": _excerpt("ledger-db-pool-exhausted.log", 590, 617), "use_llm": True}),
+}
+
+OBJECTIVE = {
+    "99": _ex("Loosen to 99% - INC-A still pages (14.2x), INC-B stops burning", {"objective": 0.99}),
+    "99.99": _ex("Tighten to 99.99%", {"objective": 0.9999}),
+    "99.9": _ex("Back to 99.9% (the configured value)", {"objective": 0.999}),
+}
+
+FAULT = {
+    "no_recovery": _ex("The fix applies but the indicator does not recover", {"fault": "no_recovery"},
+                       "Approve + execute + verify twice: the first failure re-plans, the second ESCALATES with an evidence bundle."),
+    "remediation_error": _ex("The remediation call itself fails", {"fault": "remediation_error"},
+                             "The worker retries up to max_attempts, then escalates - no endless loop."),
+    "clear": _ex("Clear the injected fault", {"fault": None}),
+}
+
+TAKEOVER = {"takeover": _ex("Take over this incident", {"reason": "I will handle the ledger team call myself"})}
+RESUME = {"resume": _ex("Hand it back to the platform", {"note": "ledger team confirmed; continue with the plan"})}
+REOPEN = {"reopen": _ex("Reopen a resolved incident", {"reason": "503s came back 20 minutes after closure"})}
+APPROVAL_TIMEOUT = {
+    "1": _ex("1 minute (to watch a timeout escalate)", {"minutes": 1}),
+    "10": _ex("10 minutes (the configured default)", {"minutes": 10}),
+}
+AUDIT_DRILL = {
+    "down": _ex("Audit trail unreachable: actions refused (fail closed)", {"down": True}),
+    "up": _ex("Restore", {"down": False}),
+}
+
+PATH_DRILL = {
+    "down": _ex("Switch the primary path off: queries fail over to the backup", {"down": True}),
+    "up": _ex("Restore the primary path", {"down": False}),
 }
 
 CHAT = {
