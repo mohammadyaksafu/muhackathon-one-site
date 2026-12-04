@@ -71,7 +71,7 @@ MECHANISMS: dict[str, dict[str, Any]] = {
     },
     "no_healthy_upstream": {
         "title": "No healthy upstream (all endpoints ejected or not ready)",
-        "re": re.compile(r"no healthy upstream|outlier|ejected|no endpoints|unhealthy", re.I),
+        "re": re.compile(r"no healthy upstream|outlier|ejected|no endpoints|unhealthy", re.I),
         "layer": "mesh",
         "fix": ["Check readiness of the upstream pods and outlierDetection ejections",
                 "Look for a deploy or config change that made every endpoint fail health checks"],
@@ -455,8 +455,31 @@ def analyze(text: str, filename: str = "upload.log", objective: float = 0.999,
         corroborated = f["_kinds"] >= 2 or bool(f["explains"]) or f["share_of_errors"] >= 0.3
         f["confidence"] = "high" if f["score"] >= 10 and corroborated else "medium" if f["score"] >= 5 else "low"
         del f["_kinds"]
-    # primary = the root: not explained by another finding; local rate limiting is excluded traffic, never primary
-    roots = [f for f in findings if f["explained_by"] is None and f["mechanism"] != "local_rate_limited" and f["confidence"] != "low"]
+    for f in findings:
+        f["source"] = "rules"
+    # ---- M2: ML reads the error/warn lines NO rule matched; the rule verifier decides (app/ml/verify.py)
+    ml = _ml_pass(recs, errors, warns, hit_lines)
+    present_mechs = {f["mechanism"] for f in findings}
+    for a in ml.get("accepted", []):
+        if a["mechanism"] in present_mechs:
+            for f in findings:
+                if f["mechanism"] == a["mechanism"]:
+                    f["signals"]["ML-read lines (verified)"] = a["count"]
+                    f["lines"] = sorted(set(f["lines"]) | set(a["lines"][:10]))[:25]
+            continue
+        spec = MECHANISMS[a["mechanism"]]
+        findings.append({"mechanism": a["mechanism"], "title": spec["title"], "layer": spec["layer"],
+                         "score": float(a["count"]), "signals": {"ML-read lines (verified)": a["count"]},
+                         "lines": a["lines"][:25], "share_of_errors": round(a["count"] / n_err, 3),
+                         "recommendation": spec["fix"], "explained_by": None, "explains": [],
+                         "confidence": a["confidence"], "source": "ml",
+                         "ml": {"mean_model_score": a["mean_model_score"], "checks": a["checks"]}})
+    # primary = the root: not explained by another finding; local rate limiting is excluded traffic, never primary.
+    # Rule findings win; an ML-only finding can be primary only when no rule finding qualifies.
+    def _roots(src):
+        return [f for f in findings if f.get("source") == src and f["explained_by"] is None
+                and f["mechanism"] != "local_rate_limited" and f["confidence"] != "low"]
+    roots = _roots("rules") or _roots("ml")
     primary = max(roots, key=lambda f: (f["confidence"] == "high", len(f["explains"]), f["score"]), default=None)
 
     # ---- breakdowns
@@ -522,7 +545,7 @@ def analyze(text: str, filename: str = "upload.log", objective: float = 0.999,
             "paths": dict(path_err.most_common(8)),
         },
         "signatures": top_sigs, "timeline": timeline, "onset": onset,
-        "injection_lines": injection_lines, "sample": sample,
+        "injection_lines": injection_lines, "sample": sample, "ml": ml,
         "error_lines": [{"n": r["n"], "level": r["level"], "raw": r["raw"][:400]} for r in errors[:400]],
     }
     from app.scores import log_scores
@@ -694,6 +717,7 @@ def chat_record(rep: dict[str, Any]) -> dict[str, Any]:
         "errors_by_upstream": (rep.get("breakdown") or {}).get("upstreams"),
         "onset": rep.get("onset"), "interpretation": rep.get("interpretation"),
         "scores": _log_trace(rep),
+        "ml_reading": {k: (rep.get("ml") or {}).get(k) for k in ("accepted", "rejected_total", "agreement_with_rules", "policy")},
         "sample_lines": [f"L{s['n']}: {s['raw'][:300]}" for s in (rep.get("sample") or [])[:25]],
     }
 
@@ -719,3 +743,54 @@ def _log_trace(rep: dict[str, Any]) -> dict[str, Any]:
          "result": f"{prim.get('mechanism')} ({prim.get('confidence')})" if prim else "none"},
     ]
     return {"budget": b, "mechanisms": sc.get("mechanisms"), "method": sc.get("method"), "decision_trace": trace}
+
+
+_ACCESS_LINE = re.compile(r'^\[?[^\]]*\]?\s*"?(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+\S+(\s+HTTP/[\d.]+)?"?\s*\d{0,3}', re.I)
+
+
+def _ml_pass(recs: list[dict], errors: list[dict], warns: list[dict], hit_lines: dict[str, set],
+             max_lines: int = 400, agree_sample: int = 120) -> dict[str, Any]:
+    """M2 on lines no rule matched (+ an agreement check on lines rules did match)."""
+    from app.ml import classifier
+    from app.ml.verify import verify_log_proposals
+    if not classifier.available():
+        return {"available": False, "note": "local ML model not loaded; rules only"}
+    matched: dict[int, set] = defaultdict(set)
+    for mech, ns in hit_lines.items():
+        for n in ns:
+            matched[n].add(mech)
+    # only lines that DESCRIBE a failure: a bare access line ("POST /path" + status) has no words for ML to read
+    def _describes(r: dict) -> bool:
+        t = (r["msg"] or r["raw"] or "").strip()
+        return len(re.findall(r"[A-Za-z]{2,}", t)) >= 3 and not _ACCESS_LINE.match(t)
+    cand = sorted([r for r in errors + warns if r["n"] not in matched and _describes(r)], key=lambda r: r["n"])
+    # classify each distinct signature once, then apply the reading to every line with that signature
+    reps: dict[str, dict] = {}
+    for r in cand:
+        k = _signature(r["msg"] or r["raw"])
+        if k not in reps and len(reps) < max_lines:
+            reps[k] = r
+    unmatched = [r for r in cand if _signature(r["msg"] or r["raw"]) in reps][:5000]
+    flag_class = {}
+    for r in unmatched:
+        for f in (r["flags"] or "").split(","):
+            if FLAG_TO_MECH.get(f.strip()):
+                flag_class[r["n"]] = FLAG_TO_MECH[f.strip()]
+    try:
+        keys = list(reps)
+        by_sig = dict(zip(keys, classifier.classify([reps[k]["msg"] or reps[k]["raw"] for k in keys]))) if keys else {}
+        preds = [by_sig[_signature(r["msg"] or r["raw"])] for r in unmatched]
+        ver = verify_log_proposals(list(zip(unmatched, preds)), set(MECHANISMS), flag_class)
+        sample = [r for r in errors + warns if r["n"] in matched][:agree_sample]
+        ap = classifier.classify([r["msg"] or r["raw"] for r in sample]) if sample else []
+        judged = [(r, p) for r, p in zip(sample, ap) if p["label"] != "none"]
+        agree = sum(1 for r, p in judged if p["label"] in matched[r["n"]])
+    except Exception as e:
+        return {"available": False, "note": f"ML pass failed ({type(e).__name__}); rules only"}
+    return {"available": True, "model": "M2 MLP on MiniLM embeddings (local, CPU)",
+            "unmatched_lines": len(cand), "classified": len(unmatched), "distinct_signatures": len(reps),
+            "accepted": ver["accepted"], "rejected": ver["rejected"], "rejected_total": ver["rejected_total"],
+            "verifier_rules": ver["rules"],
+            "agreement_with_rules": {"checked": len(judged), "agree": agree,
+                                     "rate": round(agree / len(judged), 3) if judged else None},
+            "policy": "ML reads only lines no rule matched; every proposal passes the rule verifier; ML alone is never 'high' confidence"}
