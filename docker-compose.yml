@@ -1,7 +1,11 @@
-# CHA-BAGAN OPS AI — app topology (R17: 2 API instances behind a load balancer).
+# CHA-BAGAN OPS AI — full app: frontend + backend (R17: 2 API instances behind a load balancer).
 #
-#   docker compose up --build        # start the whole thing
-#   open http://localhost:8080       # operator UI, through the load balancer
+#   docker compose up --build -d      # start everything
+#   open http://localhost:4000        # operator console (React)
+#        http://localhost:8080        # backend API, through the load balancer
+#   docker compose down               # stop (add -v to also wipe the demo data)
+#
+#   browser ──> frontend :4000 ──/api──> lb :8080 ──> api-1 | api-2 ──> shared SQLite volume
 #
 # Demonstrate R17 failover:  docker compose stop api-1   (UI keeps working; nginx
 # routes to api-2, and a replayed action is still applied once via the shared store).
@@ -9,53 +13,62 @@
 # The two API instances are stateless and share one SQLite volume. SQLite is fine
 # for a demo; swap the store for Postgres (add a `db:` service) for production load.
 
+x-api: &api
+  build: ./backend
+  restart: unless-stopped
+  env_file:
+    - path: ./backend/.env
+      required: false
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - appdata:/app/data
+  expose:
+    - "8080"
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 10s
+
 services:
   api-1:
-    build: .
+    <<: *api
     container_name: cha-api-1
     environment:
       - INSTANCE=api-1
       - CHA_COLLECTOR_URL=http://host.docker.internal:4318
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - appdata:/app/data
-    expose:
-      - "8080"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   api-2:
-    build: .
+    <<: *api
     container_name: cha-api-2
     environment:
       - INSTANCE=api-2
       - CHA_COLLECTOR_URL=http://host.docker.internal:4318
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - appdata:/app/data
-    expose:
-      - "8080"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   lb:
     image: nginx:1.27-alpine
     container_name: cha-lb
+    restart: unless-stopped
     ports:
       - "8080:8080"
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./backend/deploy/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - api-1
-      - api-2
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: cha-frontend
+    restart: unless-stopped
+    ports:
+      - "4000:80"
+    depends_on:
+      - lb
 
 volumes:
   appdata:

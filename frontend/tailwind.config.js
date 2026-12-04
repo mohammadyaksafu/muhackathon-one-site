@@ -4,29 +4,38 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
+        sans: ['"Inter Variable"', "Inter", "system-ui", "sans-serif"],
+        mono: ['"JetBrains Mono Variable"', "ui-monospace", "SFMono-Regular", "Consolas", "monospace"],
       },
       colors: {
-        ink: { 950: "#0a0e14", 900: "#0d1117", 850: "#11161d", 800: "#161b22", 700: "#1c2230" },
-        line: "#243040",
-        accent: { DEFAULT: "#7c5cff", soft: "#a371f7" },
-        sev1: "#f85149",
-        sev2: "#e3b341",
-        sev3: "#58a6ff",
-        good: "#3fb950",
+        ink: {
+          950: "#070a10", 900: "#0b0f17", 850: "#0f141e", 800: "#141a26",
+          750: "#1a2130", 700: "#212a3d", 600: "#2b3650",
+        },
+        line: "#263145",
+        glass: "rgba(255,255,255,0.03)",
+        accent: { DEFAULT: "#8b5cf6", soft: "#a78bfa", deep: "#6d28d9", cyan: "#22d3ee" },
+        sev1: "#fb5a68", sev2: "#f0b429", sev3: "#5aa9ff", good: "#34d399",
       },
+      borderRadius: { xl2: "1.1rem" },
       boxShadow: {
-        glow: "0 0 0 1px rgba(124,92,255,.25), 0 8px 30px -12px rgba(124,92,255,.45)",
+        card: "0 1px 0 0 rgba(255,255,255,.04) inset, 0 12px 40px -24px rgba(0,0,0,.8)",
+        glow: "0 0 0 1px rgba(139,92,246,.35), 0 10px 40px -10px rgba(139,92,246,.45)",
+        sev1: "0 0 24px -6px rgba(251,90,104,.5)",
+      },
+      backgroundImage: {
+        "accent-grad": "linear-gradient(135deg,#8b5cf6,#6d28d9)",
+        "sheen": "linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,0))",
       },
       keyframes: {
-        "fade-in": { "0%": { opacity: 0, transform: "translateY(4px)" }, "100%": { opacity: 1, transform: "none" } },
-        "slide-in": { "0%": { opacity: 0, transform: "translateX(-6px)" }, "100%": { opacity: 1, transform: "none" } },
-        pulse2: { "0%,100%": { opacity: 1 }, "50%": { opacity: .4 } },
+        float: { "0%,100%": { transform: "translateY(0)" }, "50%": { transform: "translateY(-14px)" } },
+        shimmer: { "100%": { transform: "translateX(100%)" } },
+        ring: { "0%": { boxShadow: "0 0 0 0 rgba(139,92,246,.5)" }, "100%": { boxShadow: "0 0 0 12px rgba(139,92,246,0)" } },
       },
       animation: {
-        "fade-in": "fade-in .25s ease-out",
-        "slide-in": "slide-in .2s ease-out",
-        pulse2: "pulse2 1.6s ease-in-out infinite",
+        float: "float 9s ease-in-out infinite",
+        shimmer: "shimmer 1.6s infinite",
+        ring: "ring 1.8s ease-out infinite",
       },
     },
   },

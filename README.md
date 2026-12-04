@@ -63,28 +63,35 @@ Planning complete. Implementation follows [`docs/06-BUILD-PLAN.md`](docs/06-BUIL
 **Prereqs:** Python 3.10+.
 
 ```bash
-# 1. install deps (core + tools run on the stdlib; these are for the API/UI)
+#  the repo is split into two folders:
+#    backend/   — Python domain core, adapters, API, agent, analysis, fixtures, Dockerfile
+#    frontend/  — React + TypeScript + Tailwind operator console (Vite)
+
+# --- backend (API on :8080) ---
+cd backend
 python -m pip install -r requirements.txt
+cp .env.example .env               # optional: set ANTHROPIC_API_KEY for the LLM Reasoning adapter
+python -m uvicorn app.api.main:app --port 8080     # (rules adapter runs with no key)
+python -I scripts/verify_r1.py     # R1: all 8 scenarios match cases-part1.json
+python -I scripts/verify_chain.py  # R2/R3/R4 behaviour
 
-# 2. (optional) AI — put your key in a git-ignored .env for the LLM Reasoning adapter
-cp .env.example .env            # then edit .env and set ANTHROPIC_API_KEY=...
-#    without a key the deterministic 'rules' Reasoning adapter runs (workflow stays usable)
-
-# 3. run the application (API + operator UI)
-python -m uvicorn app.api.main:app --port 8080
-#    open http://127.0.0.1:8080  → seed a scenario (A–H), then click the incident
-
-# verify the core against the organizer's acceptance values (no server needed)
-python -I scripts/verify_r1.py      # R1 indicator: all 8 scenarios match cases-part1.json
-python -I scripts/verify_chain.py   # R2/R3/R4: attribution, severity, safety chain behaviour
+# --- frontend (console on :5173, proxies /api -> :8080) ---
+cd frontend
+npm install
+npm run dev                        # open http://localhost:5173
 ```
 
-### Run in Docker (R17 topology: 2 API instances behind a load balancer)
+### Run the whole thing in Docker (R17 topology: 2 API instances behind a load balancer)
 
 ```bash
-# requires Docker Desktop running
-docker compose up --build            # builds images, starts api-1, api-2, and the nginx LB
-# open http://localhost:8080         # operator UI, through the load balancer
+# requires Docker Desktop running — from the repo root
+docker compose up --build -d         # one command: frontend + api-1 + api-2 + nginx LB
+# open http://localhost:4000           operator console (React, served by nginx; /api -> LB)
+#      http://localhost:8080           backend API through the load balancer
+docker compose logs -f               # follow logs of all services
+
+# the real OpenTelemetry Collector stack (R7) — collector, Prometheus, Loki, Tempo, Grafana:
+docker compose -f backend/stack/docker-compose.yml up -d
 
 # demonstrate R17 failover — the UI keeps working while an instance is down:
 docker compose stop api-1            # nginx routes to api-2; a replayed action still applies once
@@ -94,15 +101,17 @@ docker compose down                  # stop everything   (add -v to wipe the sha
 ```
 
 The two API services are stateless and share one SQLite volume, so any instance serves any request;
-nginx (`deploy/nginx.conf`) skips an instance that fails its passive health check and adds an
+nginx (`backend/deploy/nginx.conf`) skips an instance that fails its passive health check and adds an
 `X-Served-By` header so the failover is visible. Swap the store for Postgres (add a `db:` service) for
 production load.
 
-**What works now:** R1 (honest indicator + exclusions + burn), R2 (attribution with evidence / decline),
-R3 (blast radius + severity), R4 (recovery ladder + safety chain), the Section-9 lifecycle, SQLite
-persistence (survives restart), idempotent execution with an audit trail, the suggested API, and a
-single-page operator UI. See [`docs/BUILD-STATUS.md`](docs/BUILD-STATUS.md) for the full matrix and
-what is next (R5 execution depth, R6 fault proof, then Part II R7–R17).
+**What works now (R1–R17):** honest indicator + exclusions + burn (R1), attribution with evidence /
+decline (R2), blast radius + severity (R3), recovery ladder + safety chain (R4), idempotent execution +
+audit (R5), lifecycle + close-when-closed (R6), real OTel Collect (R7), 72h observe (R8), query
+correlate (R9), mechanism attribute (R10), Git-Saga remediate (R11), cause+symptom verify (R12),
+self-observability (R13), calibration learn (R14), bounded agent + guardrails (R15/R16), load-balanced
+serve (R17) — plus token auth with roles and an LLM Reasoning adapter. See
+[`docs/BUILD-STATUS.md`](docs/BUILD-STATUS.md) for the full matrix.
 
 > **Your API key:** never paste it in chat or commit it. Put it in `.env` (git-ignored). It is used by
 > the LLM Reasoning adapter — the next build step. Until then the rules adapter runs with no key.
