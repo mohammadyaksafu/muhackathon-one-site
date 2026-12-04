@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "../auth";
 import { useToast } from "../ui";
 import { LogoMark } from "../components/Logo";
-import { BrainCircuit, ShieldCheck, Workflow } from "lucide-react";
+import { BrainCircuit, Eye, EyeOff, Lock, ShieldCheck, Workflow } from "lucide-react";
 
 const DEMO = [
   { u: "admin", p: "admin123", role: "Platform Engineer", perm: "full control", c: "text-accent-soft" },
@@ -11,19 +11,55 @@ const DEMO = [
   { u: "viewer", p: "viewer123", role: "Service Owner / Manager", perm: "read only", c: "text-sev3" },
 ];
 
+const REMEMBER_KEY = "cb-login-last-user";
+
 export default function Login() {
   const { login } = useAuth();
   const toast = useToast();
-  const [u, setU] = useState("sre");
+  const [u, setU] = useState(() => {
+    try { return localStorage.getItem(REMEMBER_KEY) ?? "sre"; }
+    catch { return "sre"; }
+  });
   const [p, setP] = useState("sre123");
+  const [show, setShow] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [caps, setCaps] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const canSubmit = u.trim().length > 0 && p.length > 0 && !busy;
+
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true);
-    try { await login(u, p); toast("ok", `Signed in as ${u}`); }
-    catch (ex: any) { toast("err", ex.message || "login failed"); }
-    finally { setBusy(false); }
+    e.preventDefault();
+    if (!canSubmit) return;
+    setBusy(true);
+    const username = u.trim();
+    try {
+      await login(username, p);
+      try {
+        if (remember) localStorage.setItem(REMEMBER_KEY, username);
+        else localStorage.removeItem(REMEMBER_KEY);
+      } catch { /* storage may be unavailable in private mode */ }
+      toast("ok", `Signed in as ${username}`);
+    } catch (ex: any) {
+      toast("err", ex.message || "login failed");
+    } finally {
+      setBusy(false);
+    }
   };
+
+  // Caps Lock detection on keyup/keydown — getModifierState is widely supported.
+  const onPassKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCaps(e.getModifierState("CapsLock"));
+    }
+  };
+
+  // Reset caps indicator if the window loses focus (e.g. user tabs to another app).
+  useEffect(() => {
+    const onBlur = () => setCaps(false);
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
 
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden p-6">
@@ -52,14 +88,70 @@ export default function Login() {
 
         <form onSubmit={submit} className="card space-y-4">
           <div>
-            <label className="label">Username</label>
-            <input className="input mt-1.5" value={u} onChange={(e) => setU(e.target.value)} autoFocus />
+            <label htmlFor="cb-login-user" className="label">Username</label>
+            <input
+              id="cb-login-user"
+              name="username"
+              className="input mt-1.5"
+              value={u}
+              onChange={(e) => setU(e.target.value)}
+              autoComplete="username"
+              placeholder="e.g. sre"
+              autoFocus
+            />
           </div>
           <div>
-            <label className="label">Password</label>
-            <input type="password" className="input mt-1.5" value={p} onChange={(e) => setP(e.target.value)} />
+            <label htmlFor="cb-login-pass" className="label">Password</label>
+            <div className="relative mt-1.5">
+              <input
+                id="cb-login-pass"
+                name="password"
+                type={show ? "text" : "password"}
+                className="input pr-11"
+                value={p}
+                onChange={(e) => setP(e.target.value)}
+                onKeyUp={onPassKey}
+                onKeyDown={onPassKey}
+                autoComplete="current-password"
+                placeholder="••••••••"
+              />
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                onClick={() => setShow((v) => !v)}
+                aria-label={show ? "Hide password" : "Show password"}
+                tabIndex={-1}
+                className="absolute inset-y-0 right-0 mr-2.5 my-auto grid h-8 w-8 place-items-center rounded-md text-slate-500 transition hover:text-slate-200"
+              >
+                {show ? <EyeOff size={16} /> : <Eye size={16} />}
+              </motion.button>
+            </div>
+            {caps && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="mt-1.5 flex items-center gap-1 text-[11px] text-sev2"
+              >
+                <Lock size={11} /> Caps Lock is on
+              </motion.div>
+            )}
           </div>
-          <motion.button whileTap={{ scale: 0.98 }} className="btn btn-primary sheen-hover w-full" disabled={busy}>
+
+          <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-slate-400">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-3.5 w-3.5 accent-accent"
+            />
+            Remember username on this device
+          </label>
+
+          <motion.button
+            whileTap={{ scale: 0.98 }}
+            className="btn btn-primary sheen-hover w-full"
+            disabled={!canSubmit}
+          >
             {busy ? "Signing in…" : "Sign in →"}
           </motion.button>
         </form>
@@ -78,6 +170,10 @@ export default function Login() {
             ))}
           </div>
         </div>
+
+        <p className="mt-5 text-center text-[11px] text-slate-600">
+          By signing in you agree to the platform <span className="text-slate-500">acceptable-use policy</span>. Demo environment only.
+        </p>
       </motion.div>
     </div>
   );
