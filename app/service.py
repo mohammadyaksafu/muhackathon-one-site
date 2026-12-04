@@ -11,8 +11,9 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.adapters.fixtures import Scenario, load_scenario
+from app.adapters.reasoning import get_reasoner
 from app.adapters.store import Store
-from app.config import exclusion_cfg, load_slo, page_threshold, service_objective
+from app.config import exclusion_cfg, load_agent, load_slo, page_threshold, service_objective
 from app.core import lifecycle
 from app.core.attribution import attribute
 from app.core.blast import assess
@@ -25,6 +26,11 @@ class IncidentService:
         self.store = store or Store()
         self.slo = slo or load_slo()
         self.safety = self.slo.get("safety", {})
+        try:
+            self.agent_cfg = load_agent()
+        except Exception:
+            self.agent_cfg = {}
+        self.reasoner = get_reasoner(self.agent_cfg)
 
     # ---------- ingest / analyse ----------
     def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
@@ -62,6 +68,18 @@ class IncidentService:
         blast = assess(indicator=ind, requests=sc.requests, metric_series=sc.metric_series, attribution=attr)
         self._event(iid, "severity_changed", note=f"{blast.severity}: {blast.severity_reason}")
 
+        # AI Reasoning (R2 narrative, Section 7): treats log text as untrusted data
+        evidence_ids = {e.ref for e in attr.evidence}
+        raw_log = next((str(l.get("message", "")) for l in sc.log_lines
+                        if l.get("level") in ("warn", "error")), "")
+        reasoning = self.reasoner.narrate(
+            attribution=asdict(attr), indicator=asdict(ind), blast=asdict(blast),
+            evidence_ids=evidence_ids, raw_log_sample=raw_log,
+        )
+        if reasoning.injection_flagged:
+            self._event(iid, "action_refused",
+                        note="prompt-injection attempt in untrusted input flagged and ignored (R16)")
+
         action = propose_action_for(attr)
         cause = next((c for c in sc.config_revisions if c.commit_sha == attr.change_event), None) \
             if attr.attributed else None
@@ -95,6 +113,8 @@ class IncidentService:
             "attribution": asdict(attr),
             "blast": asdict(blast),
             "plan": asdict(plan),
+            "narrative": reasoning.narrative,
+            "reasoning": asdict(reasoning),
             "recovery": None, "closure": None,
             "simulated_recovered": False,
         }
