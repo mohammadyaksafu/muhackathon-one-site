@@ -118,4 +118,38 @@ serve (R17) — plus token auth with roles and an LLM Reasoning adapter. See
 
 ---
 
+## 8. Demo roles, demo data & reset (Section 15)
+
+**Demo accounts** (seeded, per the statement's FAQ: "role switching or seeded demo accounts are sufficient"):
+
+| Login | Password | Role | May do |
+|-------|----------|------|--------|
+| `sre` | `sre123` | SRE On-Call | approve · execute · verify · close · seed/replay |
+| `admin` | `admin123` | Platform Engineer | everything, incl. reset |
+| `viewer` | `viewer123` | Service Owner / Manager | read only |
+
+**Demo data (pre-seeded, persistent):** on first API startup the store is seeded with the whole
+baseline board in realistic states — you sign in and land on live incidents, not an empty screen:
+
+- `INC-A` fully worked end-to-end by the demo SRE: detected → attributed → approved → executed
+  (idempotent) → verified recovery → **closed** (see its audit trail)
+- `INC-B` auto-executed rollback (safe by default) → **closed**
+- `INC-C`, `INC-F` awaiting approval (a guardrail stopped auto-execution — a human owns the outcome)
+- `INC-D/E/G/H` escalated: attribution declined or remediation refused — routed to review
+
+**Reset / re-seed:**
+
+```bash
+curl -X POST http://localhost:8080/reset-demo -H "Authorization: Bearer <admin token>"
+# or in the console: "Reset demo" button (admin) — wipes the store and re-seeds the demo board
+```
+
+**Replay any scenario** (fresh telemetry through the full chain) from the console's
+"Replay a scenario" catalog — every scenario lists what it demonstrates and which requirements
+(R1–R17) it exercises; or via API: `POST /ingest/{A..H}`. What each scenario shows is also in
+[`CHANGES.md`](CHANGES.md).
+
+
+---
+
 All dates and times in this project use **Bangladesh Standard Time, UTC+6**. Timestamps are stored normalised to UTC and displayed in BST.
