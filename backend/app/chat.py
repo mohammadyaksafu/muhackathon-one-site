@@ -25,7 +25,7 @@ import re
 from typing import Any
 
 from app.adapters.reasoning.llm import INJECTION_PATTERNS, _pct
-from app.speech import LANGUAGES, detect_language, same_script
+from app.speech import _SCRIPTS, LANGUAGES, detect_language, same_script
 
 SYSTEM = (
     "You are 'Ask CHA-BAGAN', the explainer for an SRE incident platform. Answer the operator's "
@@ -220,8 +220,9 @@ def answer(question: str, record: dict[str, Any], history: list[dict[str, str]],
             text = client.complete(f"{SYSTEM} {language_instruction(language)}", msgs, max_tokens=budget)
             if text:
                 lang = detect_language(text)
-                if language in LANGUAGES and same_script(language, lang):   # the console's choice tells es from en
-                    lang = language
+                if language in LANGUAGES and (same_script(language, lang) or _written_in(text, language)):
+                    lang = language   # the console's choice tells es from en, and wins when the reply is
+                                      # visibly in that script despite many Latin identifiers
                 return {"answer": text, "lang": lang,
                         "source": getattr(client, "name", "llm"), "model": getattr(client, "model", None),
                         "injection_flagged": injection}
@@ -316,3 +317,9 @@ def rules_answer(q: str, r: dict[str, Any], language: str | None = None) -> dict
         parts.append(t["plan"].format(disposition=pl["disposition"], reason=pl["disposition_reason"])
                      + f"\n{t['safety_chain']}:\n" + "\n".join(f"- {g}" for g in pl["safety_chain"]))
     return {**out, "answer": "\n\n".join(parts)}
+
+
+def _written_in(text: str, language: str) -> bool:
+    """Whether a reply visibly uses the script of `language` (20+ letters of it)."""
+    rx = dict(_SCRIPTS).get(language)
+    return bool(rx) and len(rx.findall(text)) >= 20
