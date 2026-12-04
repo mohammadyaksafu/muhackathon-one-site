@@ -8,6 +8,7 @@ import { api } from "../api";
 import { can, useAuth } from "../auth";
 import { useApp } from "../store";
 import type { Incident } from "../types";
+import { ScoresPanel } from "../components/Scores";
 import { BurnMeter, Card, CountUp, SevChip, StatusTag, WorkflowRail, pct, useToast } from "../ui";
 
 export function stageOf(status: string): { active: number; done: number; failedAt: number | null } {
@@ -144,6 +145,8 @@ export function Detail({ inc, role, act, onAsk }: {
   const ind = inc.indicator, at = inc.attribution, bl = inc.blast, pl = inc.plan;
   const verified = !!inc.recovery?.verified;
   const st = stageOf(inc.status);
+  const [scores, setScores] = useState<any>(null);
+  useEffect(() => { api.incidentScores(inc.id).then(setScores).catch(() => setScores(null)); }, [inc.id, inc.status, inc.learning?.samples]);
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       {/* hero */}
@@ -252,6 +255,8 @@ export function Detail({ inc, role, act, onAsk }: {
           </div>
         )}
       </Card>
+
+      <ScoresPanel s={scores} kind="incident" onAsk={onAsk} i={5} />
 
       <Card title="R4 · Plan & safety chain" subtitle={pl.disposition_reason} icon={<ShieldCheck size={16} />} i={5}
         right={<StatusTag s={pl.disposition.toUpperCase()} />}>

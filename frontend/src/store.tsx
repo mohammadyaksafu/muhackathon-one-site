@@ -4,6 +4,7 @@ import type { Incident } from "./types";
 
 export type View = "dashboard" | "incidents" | "simulator" | "logs" | "agent" | "collect" | "analysis";
 export const LOG_CTX = "__log__";
+export const ADV_CTX = "__adv__:"; // + scenario id, e.g. "__adv__:I"
 export interface ScenarioInfo { id: string; title: string; part: "I" | "II" }
 
 interface AppCtx {

@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Activity, BrainCircuit, Compass, FlaskConical, GitPullRequestArrow, HeartPulse, Link2, ShieldCheck, Target } from "lucide-react";
-import { useApp } from "../store";
+import { ADV_CTX, useApp } from "../store";
+import { ScoresPanel } from "../components/Scores";
 import { Card, PageHeader, useToast } from "../ui";
 import { can, useAuth } from "../auth";
 
 export default function Analysis() {
-  const { titleOf } = useApp();
+  const { titleOf, openChat } = useApp();
+  const [scores, setScores] = useState<any>(null);
   const [scen, setScen] = useState<string[]>([]);
   const [sel, setSel] = useState("I");
   const [obs, setObs] = useState<any>(null);
@@ -22,7 +24,7 @@ export default function Analysis() {
   const toast = useToast();
   const loadPolicy = () => api.learnPolicy().then(setPol).catch(() => {});
   const correct = async (ref: string) => {
-    try { const r = await api.correct(sel, ref); setAtt(r.attribution_after); loadPolicy(); toast("ok", `Correction learned: ${ref} marked as the cause`); }
+    try { const r = await api.correct(sel, ref); setAtt(r.attribution_after); loadPolicy(); api.analysisScores(sel).then(setScores); toast("ok", `Correction learned: ${ref} marked as the cause`); }
     catch (e: any) { toast("err", e.message); }
   };
 
@@ -36,6 +38,7 @@ export default function Analysis() {
         api.observe(s), api.correlate(s), api.attributeAdvanced(s), api.remediateSaga(s), api.verifyCauseSymptom(s),
       ]);
       setObs(o); setCor(c); setAtt(a); setSaga(sg); setVer(v);
+      api.analysisScores(s).then(setScores).catch(() => setScores(null));
     } catch (e: any) { setErr(e.message); }
   };
 
@@ -53,6 +56,8 @@ export default function Analysis() {
         ))}
       </div>
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}
+
+      <ScoresPanel s={scores} kind="advanced" onAsk={(q) => openChat(ADV_CTX + sel, q)} />
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* R8 */}

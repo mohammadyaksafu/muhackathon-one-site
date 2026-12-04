@@ -43,9 +43,11 @@ export const api = {
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
   catalog: () => req<{ id: string; title: string; part: "I" | "II" }[]>("GET", "/scenarios/catalog"),
-  chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown) =>
+  chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown, analysis_scenario?: string) =>
     req<{ answer: string; source: string; model?: string; note?: string; injection_flagged?: boolean }>(
-      "POST", "/chat", { message, incident_id, history, log_report }),
+      "POST", "/chat", { message, incident_id, history, log_report, analysis_scenario }),
+  incidentScores: (id: string) => req<any>("GET", `/incidents/${id}/scores`),
+  analysisScores: (s: string) => req<any>("GET", `/analysis/scores/${s}`),
   // Log Analyzer
   logSamples: () => req<{ name: string; bytes: number }[]>("GET", "/logs/samples"),
   logSample: (name: string) => req<{ name: string; content: string }>("GET", `/logs/samples/${encodeURIComponent(name)}`),

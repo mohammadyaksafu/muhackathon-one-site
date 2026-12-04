@@ -5,6 +5,7 @@ import {
   ListChecks, Microscope, Sparkles, Target, UploadCloud, Wand2, XCircle,
 } from "lucide-react";
 import { api } from "../api";
+import { BudgetTiles, ScoreBar } from "../components/Scores";
 import { LOG_CTX, useApp } from "../store";
 import { Card, PageHeader, Spinner, pct, useToast } from "../ui";
 
@@ -255,6 +256,28 @@ function Report({ rep, focus, setFocus, onAsk }: { rep: any; focus: number | nul
           </div>
         </Card>
       </div>
+
+      {rep.scores && <Card title="Scores — SLI · SLO · error budget · burn · cosine · correlation" icon={<Gauge size={16} />}
+        subtitle="the numbers behind the verdict; mechanism detection uses the rule score, cosine and correlation are supporting signals">
+        <BudgetTiles b={rep.scores.budget} />
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <div className="rounded-xl border border-line bg-ink-900/40 p-3">
+            <div className="mb-2 text-xs font-semibold text-slate-200">Cosine similarity (mechanism fingerprint ↔ matched lines)</div>
+            {rep.scores.mechanisms.map((m: any) => <ScoreBar key={m.mechanism} label={m.title} value={m.cosine}
+              highlight={rep.primary?.mechanism === m.mechanism}
+              sub={`rule score ${m.rule_score} · ${m.confidence} · ${m.lines_matched} lines${m.shared_terms?.length ? ` · shared: ${m.shared_terms.join(", ")}` : ""}`} />)}
+          </div>
+          <div className="rounded-xl border border-line bg-ink-900/40 p-3">
+            <div className="mb-2 text-xs font-semibold text-slate-200">Correlation (Pearson r: mechanism hits ↔ error timeline)</div>
+            {rep.scores.mechanisms.map((m: any) => <ScoreBar key={m.mechanism} signed label={m.title} value={m.pearson_r_with_errors}
+              highlight={rep.primary?.mechanism === m.mechanism} sub={m.strength} />)}
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {["Explain the SLI, burn, cosine and correlation scores", "Which score made this the root cause?"].map((q) => (
+            <button key={q} className="btn py-1.5 text-xs" onClick={() => onAsk(q)}><Sparkles size={12} />{q}</button>))}
+        </div>
+      </Card>}
 
       {/* timeline */}
       {rep.timeline?.length > 1 && <Timeline data={rep.timeline} onset={rep.onset} />}
