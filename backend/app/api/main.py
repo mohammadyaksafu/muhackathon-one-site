@@ -11,8 +11,8 @@ from typing import Any
 
 import time
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
@@ -138,9 +138,10 @@ def login(body: dict[str, Any] = Body(..., openapi_examples=D.LOGIN)):
 
 
 @app.post("/auth/token")
-def login_form(form: OAuth2PasswordRequestForm = Depends()):
-    """OAuth2 password flow (form fields), used by the Swagger **Authorize** button."""
-    user = authenticate(form.username, form.password)
+def login_form(username: str = Form(..., examples=["admin"], description="admin, sre or viewer"),
+               password: str = Form(..., examples=["admin123"], description="admin123, sre123 or viewer123")):
+    """OAuth2 password flow (form fields), used by the Swagger **Authorize** button. Pre-filled with admin."""
+    user = authenticate(username, password)
     if not user:
         raise HTTPException(status_code=401, detail="invalid username or password")
     return {"access_token": issue_token(user), "token_type": "bearer", "user": user}
@@ -387,9 +388,17 @@ def agent_trajectories(user: dict = Depends(require("read"))):
     return svc.store.list_trajectories()
 
 
+def _tid(tid: str) -> str:
+    """`latest` resolves to the most recent trajectory, so the docs example always works."""
+    if tid == "latest":
+        rows = svc.store.list_trajectories(1)
+        return rows[0]["id"] if rows else tid
+    return tid
+
+
 @app.get("/agent/trajectories/{tid}")
 def agent_trajectory(tid: TrajectoryId, user: dict = Depends(require("read"))):
-    t = svc.store.get_trajectory(tid)
+    t = svc.store.get_trajectory(_tid(tid))
     if t is None:
         raise NotFound("trajectory", tid)
     return t
@@ -398,7 +407,7 @@ def agent_trajectory(tid: TrajectoryId, user: dict = Depends(require("read"))):
 @app.post("/agent/trajectories/{tid}/replay")
 def agent_replay(tid: TrajectoryId, user: dict = Depends(require("read"))):
     from app.agent import replay
-    t = svc.store.get_trajectory(tid)
+    t = svc.store.get_trajectory(_tid(tid))
     if t is None:
         raise NotFound("trajectory", tid)
     out = replay(t, _agent_cfg())

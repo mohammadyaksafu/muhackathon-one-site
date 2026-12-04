@@ -162,7 +162,9 @@ SampleName = Annotated[str, Path(
                             "healthy-baseline.log": "healthy-baseline.log - no incident"}))]
 
 TrajectoryId = Annotated[str, Path(
-    description="Trajectory id: the `id` returned by `POST /agent/run/{scenario}` or listed by `GET /agent/trajectories`.")]
+    description="Trajectory id: `latest` (the most recent run), or an `id` returned by `POST /agent/run/{scenario}` "
+                "or listed by `GET /agent/trajectories`.",
+    openapi_examples=_opts({"latest": "latest - the most recent agent run (run POST /agent/run/A first)"}))]
 
 EntityId = Annotated[str, Path(
     description="Incident id, or `platform` for platform-level events (adapter switches, autonomy changes).",
