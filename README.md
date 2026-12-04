@@ -1,5 +1,7 @@
 # CHA-BAGAN OPS AI
 
+[![CI/CD](https://github.com/mohammadyaksafu/muhackathon-one-site/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/mohammadyaksafu/muhackathon-one-site/actions/workflows/ci-cd.yml)
+
 **Agentic AI Incident Commander for a Service Mesh** · AI Builders Hackathon 2026 (MU CSE Fest, Metropolitan University, Sylhet) · Powered by Phitron.
 
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
@@ -70,6 +72,13 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 | Platform: worker + outbox, live adapter swap, Git saga, own OTLP traces | `python -I backend/scripts/verify_platform.py` | 31/31 checks pass |
 | Human controls and drills: R1 live objective, R6 failed-remediation escalation, R15 approval timeout / take over / resume / reopen, R16 token + hourly budgets, 14C failover + fail closed, architecture contracts | `python -I backend/scripts/verify_controls.py` | 29/29 checks pass |
 | Architecture test: the domain core imports no adapter or framework | `cd backend && lint-imports` | 2 contracts kept, 0 broken |
+| **pytest suite** (safety chain per guard, lifecycle, architecture, Part I acceptance vs organiser answers, API, data sources, docs) | `cd backend && python -m pytest -m "not slow"` | 74 tests pass |
+| **All end-to-end verify scripts as tests** | `cd backend && python -m pytest -m slow` | 9 / 9 pass |
+
+**CI/CD** (`.github/workflows/ci-cd.yml`): every push and pull request runs the architecture contracts, the full pytest suite
+(fast + end-to-end), the frontend typecheck and build, and a Docker image build. On `main`, once all of that is green, the
+deploy job ships the commit to the VPS, rebuilds the stack and smoke-tests `/api/readyz`, `/mywork/`, `/api/docs` and Grafana.
+Deploy needs the repository secrets `VPS_HOST`, `VPS_USER` and `VPS_SSH_KEY`; without them the job skips with a notice.
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 | Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
 | Scores & decision trace (SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity) | `python -I backend/scripts/verify_scores.py` | 17/17 checks pass |

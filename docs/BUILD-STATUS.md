@@ -28,6 +28,7 @@ What is implemented, and the check that proves it. Full requirement definitions:
 | **R17** 2 API instances behind nginx, separate worker, shared outbox | ✅ | Platform | `verify_platform.py` |
 | **14C** Two query paths with failover; fail closed on actions | ✅ | Platform → Resilience | `verify_controls.py` |
 | Architecture test (core is pure) | ✅ | `backend/.importlinter` | `lint-imports` · `verify_controls.py` |
+| pytest suite + CI/CD (GitHub Actions: test → build → deploy → smoke test) | ✅ | `backend/tests/`, `.github/workflows/ci-cd.yml` | `python -m pytest` (74 fast + 9 end-to-end) |
 | API docs with ready-to-run parameters | ✅ | `/api/docs` | browser-checked: every POST/PUT pre-filled |
 
 ## How to verify
@@ -37,4 +38,5 @@ for s in verify_r1 verify_chain verify_part2 verify_platform verify_controls ver
   python -I scripts/$s.py
 done
 lint-imports
+python -m pytest            # 74 fast tests + the 9 scripts above as end-to-end tests
 ```

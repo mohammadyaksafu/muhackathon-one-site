@@ -21,3 +21,6 @@ _pset_final_ref/
 # OS
 .DS_Store
 Thumbs.db
+
+backend/reports/
+.pytest_cache/
