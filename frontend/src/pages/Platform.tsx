@@ -104,7 +104,7 @@ export default function Platform() {
                     className={`btn py-1 text-xs ${p.selected === o ? "border-accent/60 bg-accent/20 text-white" : ""}`}>{o}</button>
                 ))}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">{ADAPTER_HELP[port]?.[p.selected]}{port === "reasoning" && p.active_name !== p.selected ? ` · active: ${p.active_name} (fell back)` : ""}</div>
+              <div className="mt-1 text-[11px] text-slate-500">{ADAPTER_HELP[port]?.[p.selected]}{port === "reasoning" && !String(p.active_name).startsWith(p.selected) ? ` · active: ${p.active_name} (fell back)` : ""}</div>
             </div>
           ))}
           {!can(user?.role, "configure") && <div className="text-xs text-slate-500">only the Platform Engineer (admin) can switch adapters</div>}
