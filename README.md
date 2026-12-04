@@ -1,0 +1,112 @@
+# CHA-BAGAN OPS AI
+
+**Agentic AI Incident Commander for a Service Mesh** · AI Builders Hackathon 2026 (MU CSE Fest, Metropolitan University, Sylhet) · Powered by Phitron.
+
+> Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
+
+This repository contains the **full build plan** for CHA-BAGAN OPS AI. The source code is built against this plan during the 24-hour event. All planning lives in [`docs/`](docs/); this README is the entry point and, at build time, becomes the submission README required by Section 15 of the problem statement.
+
+---
+
+## 1. What we are building (one sentence)
+
+A platform that watches a set of mesh services and, when something breaks, works out **whether anything user-visible actually broke, what caused it, what could be done about it, whether it is safe to act on its own, and whether the fix worked** — then proves the whole chain under injected failure and closes an incident only after a human confirms a verified recovery.
+
+The eight-stage workflow (Part II):
+
+```
+Collect → Observe → Correlate → Attribute → Decide → Remediate → Verify → Learn
+```
+
+## 2. The three distinctions that make this real
+
+1. **A dashboard error rate is not the user-visible error rate.** (14.2% reported vs. 0.7% real, once the canary and mesh-rejected traffic are excluded.)
+2. **A failing service is usually not the broken thing.** (`payments-api` returns the 503s; the broken thing is a `DestinationRule` field on `ledger-service`.)
+3. **A fix that fights another controller is worse than no fix.** (A GitOps self-heal controller will revert our change and produce a flapping loop.)
+
+## 3. Scope — the required build is R1–R17 and scenarios A–R
+
+The statement has two parts and **both are required**. Part I describes R1–R6 as the whole build, but **Part II takes precedence**: the required build is **R1–R17** and scenarios **A–H plus I–R**. See [`docs/02-REQUIREMENTS-MATRIX.md`](docs/02-REQUIREMENTS-MATRIX.md) for the complete, traceable list — this is our guarantee that nothing is missed.
+
+| Band | Requirements | Meaning |
+|------|--------------|---------|
+| Part I core | R1–R6 | Measure honestly, attribute with evidence, measure impact, decide safely, execute, prove & close |
+| Part II advanced (required) | R7–R14, R17 | Real OTel Collect, 72h Observe, query-based Correlate, mechanism Attribute, Git-Saga Remediate, cause+symptom Verify, self-observability, load-balanced Serve, calibration Learn |
+| Agent & guardrails (required) | R15, R16 | Bounded human-in-the-loop agent; guardrails as code outside the model |
+
+## 4. The documents
+
+| Doc | What it covers |
+|-----|----------------|
+| [`docs/01-PROBLEM-AND-DECISIONS.md`](docs/01-PROBLEM-AND-DECISIONS.md) | The problem in plain language, the three decisions, vocabulary, domain entities |
+| [`docs/02-REQUIREMENTS-MATRIX.md`](docs/02-REQUIREMENTS-MATRIX.md) | **Every** requirement R1–R17, each with inputs, outputs, acceptance checks and "do not" rules |
+| [`docs/03-ARCHITECTURE.md`](docs/03-ARCHITECTURE.md) | Hexagonal architecture, ports & adapters, the 11 design patterns, 5 ADRs, lifecycle state machine |
+| [`docs/04-DATA-FIXTURES-API.md`](docs/04-DATA-FIXTURES-API.md) | Record shapes, the fixture format and how we **generate** the missing fixtures, API & error contract |
+| [`docs/05-TECH-STACK.md`](docs/05-TECH-STACK.md) | Concrete stack, docker-compose topology, OTel Collector pipeline, LLM + fallback |
+| [`docs/06-BUILD-PLAN.md`](docs/06-BUILD-PLAN.md) | 24-hour phased plan, team roles, milestones, task checklist |
+| [`docs/07-TESTING-AND-EVIDENCE.md`](docs/07-TESTING-AND-EVIDENCE.md) | Test strategy, Section 14D rules of evidence, final readiness checklist |
+| [`docs/08-GAPS-RISKS-DECISIONS.md`](docs/08-GAPS-RISKS-DECISIONS.md) | **Missing pieces to supply ourselves (fixtures!)**, risks, and decisions we must make |
+
+## 5. Deliverables (Section 15)
+
+1. Runnable application implementing R1–R17 with persistent demo data and the baseline scenarios available.
+2. This dedicated GitHub repository, with source, dependency information and meaningful commits made during the competition.
+3. This README: setup, configuration, startup commands, demo roles, data reset/seed steps, AI approach, external dependencies, attribution and known limitations.
+4. On-site demonstration of the core workflow and a technical explanation at the scheduled reviews.
+
+## 6. Status
+
+Planning complete. Implementation follows [`docs/06-BUILD-PLAN.md`](docs/06-BUILD-PLAN.md). Setup, run and reset commands will be filled into Section 7 below as the stack lands.
+
+## 7. Setup and run (working today)
+
+**Prereqs:** Python 3.10+.
+
+```bash
+# 1. install deps (core + tools run on the stdlib; these are for the API/UI)
+python -m pip install -r requirements.txt
+
+# 2. (optional) AI — put your key in a git-ignored .env for the LLM Reasoning adapter
+cp .env.example .env            # then edit .env and set ANTHROPIC_API_KEY=...
+#    without a key the deterministic 'rules' Reasoning adapter runs (workflow stays usable)
+
+# 3. run the application (API + operator UI)
+python -m uvicorn app.api.main:app --port 8080
+#    open http://127.0.0.1:8080  → seed a scenario (A–H), then click the incident
+
+# verify the core against the organizer's acceptance values (no server needed)
+python -I scripts/verify_r1.py      # R1 indicator: all 8 scenarios match cases-part1.json
+python -I scripts/verify_chain.py   # R2/R3/R4: attribution, severity, safety chain behaviour
+```
+
+### Run in Docker (R17 topology: 2 API instances behind a load balancer)
+
+```bash
+# requires Docker Desktop running
+docker compose up --build            # builds images, starts api-1, api-2, and the nginx LB
+# open http://localhost:8080         # operator UI, through the load balancer
+
+# demonstrate R17 failover — the UI keeps working while an instance is down:
+docker compose stop api-1            # nginx routes to api-2; a replayed action still applies once
+docker compose start api-1           # instance rejoins
+
+docker compose down                  # stop everything   (add -v to wipe the shared data volume)
+```
+
+The two API services are stateless and share one SQLite volume, so any instance serves any request;
+nginx (`deploy/nginx.conf`) skips an instance that fails its passive health check and adds an
+`X-Served-By` header so the failover is visible. Swap the store for Postgres (add a `db:` service) for
+production load.
+
+**What works now:** R1 (honest indicator + exclusions + burn), R2 (attribution with evidence / decline),
+R3 (blast radius + severity), R4 (recovery ladder + safety chain), the Section-9 lifecycle, SQLite
+persistence (survives restart), idempotent execution with an audit trail, the suggested API, and a
+single-page operator UI. See [`docs/BUILD-STATUS.md`](docs/BUILD-STATUS.md) for the full matrix and
+what is next (R5 execution depth, R6 fault proof, then Part II R7–R17).
+
+> **Your API key:** never paste it in chat or commit it. Put it in `.env` (git-ignored). It is used by
+> the LLM Reasoning adapter — the next build step. Until then the rules adapter runs with no key.
+
+---
+
+All dates and times in this project use **Bangladesh Standard Time, UTC+6**. Timestamps are stored normalised to UTC and displayed in BST.

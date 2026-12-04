@@ -1,0 +1,239 @@
+"""Application service: wires the pure core to adapters and the lifecycle.
+
+This is the driving side. It runs Observe -> Attribute -> Decide for a scenario,
+persists the incident and its history, and applies human decisions and execution
+through the state machine. Execution against the mesh is simulated and labelled.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime
+from typing import Any, Optional
+
+from app.adapters.fixtures import Scenario, load_scenario
+from app.adapters.store import Store
+from app.config import exclusion_cfg, load_slo, page_threshold, service_objective
+from app.core import lifecycle
+from app.core.attribution import attribute
+from app.core.blast import assess
+from app.core.remediation import propose_action_for, run_safety_chain
+from app.core.slo import compute_indicator
+
+
+class IncidentService:
+    def __init__(self, store: Optional[Store] = None, slo: Optional[dict] = None):
+        self.store = store or Store()
+        self.slo = slo or load_slo()
+        self.safety = self.slo.get("safety", {})
+
+    # ---------- ingest / analyse ----------
+    def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
+        sc = load_scenario(scenario_id)
+        iid = f"INC-{scenario_id}"
+        obj = service_objective(self.slo, service)
+
+        ind = compute_indicator(
+            sc.requests, service=service, objective=obj,
+            exclusion_cfg=exclusion_cfg(self.slo), page_threshold=page_threshold(self.slo),
+            edge_services=sc.edge_services,
+            window_note="5-minute fixture: no long window (errata #5); point burn shown",
+        )
+        self._event(iid, "incident_detected", note=f"anomaly in {scenario_id}: {sc.title}")
+        self._event(iid, "indicator_computed",
+                    note=f"user-visible {ind.user_error_rate:.3%}, burn {ind.burn_rate}x, pages={ind.pages}")
+
+        dest = next((m["labels"]["destination_service"] for m in sc.metric_series
+                     if m.get("labels", {}).get("destination_service")), None)
+        replicas = next((int(m["value"]) for m in sc.metric_series
+                         if m["name"] == "kube_deployment_status_replicas_ready"
+                         and m["labels"].get("deployment") == dest), None)
+        attr = attribute(
+            indicator_pages=ind.pages, metric_series=sc.metric_series, log_lines=sc.log_lines,
+            trace_spans=sc.trace_spans, config_revisions=[asdict_rev(c) for c in sc.config_revisions],
+            window=sc.window, replicas_ready=replicas,
+        )
+        if attr.attributed:
+            self._event(iid, "cause_attributed", note=(
+                f"{attr.object_kind}/{attr.object_name} {attr.field} "
+                f"{attr.previous_value}->{attr.current_value} ({attr.change_event})"))
+        else:
+            self._event(iid, "cause_declined", note=attr.decline_reason or "insufficient evidence")
+
+        blast = assess(indicator=ind, requests=sc.requests, metric_series=sc.metric_series, attribution=attr)
+        self._event(iid, "severity_changed", note=f"{blast.severity}: {blast.severity_reason}")
+
+        action = propose_action_for(attr)
+        cause = next((c for c in sc.config_revisions if c.commit_sha == attr.change_event), None) \
+            if attr.attributed else None
+        decision_time = datetime.fromisoformat(sc.context.get("decision_time", sc.window["end"]))
+        plan = run_safety_chain(
+            action=action, attribution=attr, decision_time=decision_time,
+            controllers=sc.controllers,
+            cause_repository=cause.repository if cause else None,
+            cause_path=cause.path if cause else None,
+            emergency_flag=cause.is_emergency if cause else False,
+            cause_message=cause.message if cause else "",
+            cause_author=cause.author if cause else None,
+            human_hold_minutes=self.safety.get("human_change_hold_minutes", 30),
+            emergency_pattern=self.safety.get("emergency_pattern", "^EMERGENCY-"),
+            autonomy_for_action=self._autonomy(action.action),
+        )
+        self._event(iid, "plan_proposed", note=f"{action.action} -> {plan.disposition}: {plan.disposition_reason}")
+
+        status = self._status_from_plan(attr, plan)
+        if plan.disposition == "await_approval":
+            self._event(iid, "approval_requested", note=plan.disposition_reason)
+        elif plan.disposition == "escalate":
+            self._event(iid, "incident_escalated", note=plan.disposition_reason)
+
+        incident = {
+            "id": iid, "scenario": scenario_id, "service": service, "title": sc.title,
+            "status": status, "severity": blast.severity, "severity_reason": blast.severity_reason,
+            "summary": _summary(sc, ind, attr, blast, plan),
+            "window": sc.window,
+            "indicator": asdict(ind),
+            "attribution": asdict(attr),
+            "blast": asdict(blast),
+            "plan": asdict(plan),
+            "recovery": None, "closure": None,
+            "simulated_recovered": False,
+        }
+        self.store.put_incident(incident)
+        return incident
+
+    # ---------- human + execution actions ----------
+    def approve(self, iid: str, actor: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        lifecycle.check_transition(inc["status"], "EXECUTING")
+        inc["status"] = "EXECUTING"
+        self.store.put_incident(inc)
+        self._event(iid, "approval_requested", actor=actor, note="approved by operator")
+        return inc
+
+    def reject(self, iid: str, actor: str, reason: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        lifecycle.check_transition(inc["status"], "NEEDS_REVIEW")
+        inc["status"] = "NEEDS_REVIEW"
+        self.store.put_incident(inc)
+        self._event(iid, "action_refused", actor=actor, note=f"rejected: {reason}")
+        return inc
+
+    def execute(self, iid: str, idempotency_key: str, actor: str = "operator") -> dict[str, Any]:
+        inc = self._require(iid)
+        # idempotency BEFORE state precondition (Section 12 validation order)
+        seen = self.store.seen_key(idempotency_key)
+        if seen:
+            self._event(iid, "action_replayed", actor=actor,
+                        note=f"replay of {idempotency_key}; original outcome returned, side effect not reapplied")
+            return self._require(iid)
+        if inc["status"] != "EXECUTING":
+            raise Conflict("invalid transition", f"incident is {inc['status']}, not EXECUTING")
+        action = inc["plan"]["actions"][0]
+        # simulated cluster: applying the rollback restores the previous value
+        inc["simulated_recovered"] = action["action"] == "roll_back"
+        inc["status"] = "VERIFYING"
+        self.store.put_incident(inc)
+        self.store.record_key(idempotency_key, iid, "applied")
+        self._event(iid, "action_executed", actor=actor,
+                    note=f"{action['action']} on {action.get('target')} [SIMULATED]; idempotency_key={idempotency_key}")
+        return inc
+
+    def verify(self, iid: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        if inc["status"] != "VERIFYING":
+            raise Conflict("invalid transition", f"incident is {inc['status']}, not VERIFYING")
+        recovered = bool(inc.get("simulated_recovered"))
+        inc["recovery"] = {
+            "verified": recovered,
+            "method": "re-observe indicator after remediation [SIMULATED]",
+            "indicator_recovered": recovered,
+        }
+        if recovered:
+            self._event(iid, "recovery_verified", note="indicator returned to target (simulated)")
+        else:
+            inc["status"] = "PLANNING"
+            self._event(iid, "incident_escalated", note="recovery not observed; returned to planning")
+        self.store.put_incident(inc)
+        return inc
+
+    def close(self, iid: str, actor: str) -> dict[str, Any]:
+        inc = self._require(iid)
+        has_verification = bool((inc.get("recovery") or {}).get("verified"))
+        lifecycle.check_closure(inc["status"], has_verification)  # raises if not VERIFYING/verified
+        inc["status"] = "RESOLVED"
+        inc["closure"] = {
+            "by": actor,
+            "budget_consumed_fraction": inc["indicator"]["budget_consumed_fraction"],
+            "recovery": inc.get("recovery"),
+        }
+        self.store.put_incident(inc)
+        self._event(iid, "incident_resolved", actor=actor,
+                    note=f"closed; budget consumed {inc['indicator']['budget_consumed_fraction']:.4f}")
+        return inc
+
+    # ---------- reads ----------
+    def get(self, iid: str) -> Optional[dict[str, Any]]:
+        return self.store.get_incident(iid)
+
+    def list(self, **f: Any) -> list[dict[str, Any]]:
+        return self.store.list_incidents(**f)
+
+    def history(self, entity_id: str) -> list[dict[str, Any]]:
+        return self.store.history(entity_id)
+
+    # ---------- helpers ----------
+    def _status_from_plan(self, attr, plan) -> str:
+        if not attr.attributed and plan.disposition == "escalate":
+            return "ESCALATED"
+        if plan.disposition == "auto":
+            return "EXECUTING"
+        if plan.disposition == "await_approval":
+            return "AWAITING_APPROVAL"
+        if plan.disposition == "escalate":
+            return "ESCALATED"
+        return "PLANNING"
+
+    def _autonomy(self, action: str) -> str:
+        agent_cfg = {}
+        try:
+            from app.config import load_agent
+            agent_cfg = load_agent()
+        except Exception:
+            pass
+        per = (agent_cfg.get("autonomy", {}) or {}).get("per_action", {})
+        return per.get(action, "L2")
+
+    def _event(self, entity_id: str, event_type: str, *, actor: str | None = None, note: str | None = None):
+        self.store.add_event(entity_id, event_type, actor=actor, note=note)
+
+    def _require(self, iid: str) -> dict[str, Any]:
+        inc = self.store.get_incident(iid)
+        if inc is None:
+            raise NotFound("incident", iid)
+        return inc
+
+
+class NotFound(Exception):
+    def __init__(self, kind: str, ident: str):
+        super().__init__(f"{kind} not found: {ident}")
+        self.kind, self.ident = kind, ident
+
+
+class Conflict(Exception):
+    def __init__(self, code: str, detail: str):
+        super().__init__(detail)
+        self.code, self.detail = code, detail
+
+
+def asdict_rev(c) -> dict[str, Any]:
+    return {k: getattr(c, k) for k in c.__dataclass_fields__}
+
+
+def _summary(sc: Scenario, ind, attr, blast, plan) -> str:
+    if attr.attributed:
+        cause = f"{attr.object_kind}/{attr.object_name} {attr.field} {attr.previous_value}->{attr.current_value}"
+    else:
+        cause = "no attributable cause (" + (attr.decline_reason or "insufficient evidence") + ")"
+    first = plan.actions[0].action if plan.actions else "none"
+    return (f"{blast.severity}: user-visible {ind.user_error_rate:.3%} (burn {ind.burn_rate}x). "
+            f"Cause: {cause}. Plan: {first} -> {plan.disposition}.")

@@ -1,0 +1,19 @@
+# keep the build context small and the image clean
+.git/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+data/
+*.db
+*.sqlite3
+_pset_final_ref/
+MU Hackathon/
+*.pdf
+diagrams/
+starter/
+stack/
+examples/
+tests_ref/
+.env

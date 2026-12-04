@@ -1,0 +1,55 @@
+# CHA-BAGAN OPS AI — app topology (R17: 2 API instances behind a load balancer).
+#
+#   docker compose up --build        # start the whole thing
+#   open http://localhost:8080       # operator UI, through the load balancer
+#
+# Demonstrate R17 failover:  docker compose stop api-1   (UI keeps working; nginx
+# routes to api-2, and a replayed action is still applied once via the shared store).
+#
+# The two API instances are stateless and share one SQLite volume. SQLite is fine
+# for a demo; swap the store for Postgres (add a `db:` service) for production load.
+
+services:
+  api-1:
+    build: .
+    container_name: cha-api-1
+    environment:
+      - INSTANCE=api-1
+    volumes:
+      - appdata:/app/data
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api-2:
+    build: .
+    container_name: cha-api-2
+    environment:
+      - INSTANCE=api-2
+    volumes:
+      - appdata:/app/data
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  lb:
+    image: nginx:1.27-alpine
+    container_name: cha-lb
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api-1
+      - api-2
+
+volumes:
+  appdata:

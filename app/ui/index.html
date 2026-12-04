@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHA-BAGAN OPS AI</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--mut:#8b949e;
+        --sev1:#f85149;--sev2:#d29922;--sev3:#58a6ff;--ok:#3fb950;--acc:#a371f7}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg);color:var(--fg)}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px}
+  header h1{font-size:16px;margin:0;letter-spacing:.5px}
+  header .sub{color:var(--mut);font-size:12px}
+  .wrap{display:grid;grid-template-columns:320px 1fr;gap:0;height:calc(100vh - 51px)}
+  .side{border-right:1px solid var(--line);overflow:auto;padding:14px}
+  .main{overflow:auto;padding:20px}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);margin:18px 0 8px}
+  button{font:inherit;background:#21262d;color:var(--fg);border:1px solid var(--line);
+         border-radius:6px;padding:6px 10px;cursor:pointer}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .chip{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;border:1px solid var(--line)}
+  .SEV-1{color:var(--sev1);border-color:var(--sev1)} .SEV-2{color:var(--sev2);border-color:var(--sev2)}
+  .SEV-3{color:var(--sev3);border-color:var(--sev3)} .UNATTRIBUTED{color:var(--mut)}
+  .st{font-size:11px;color:var(--acc)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+  .inc{padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer;background:var(--panel)}
+  .inc:hover{border-color:var(--acc)}
+  .inc.sel{border-color:var(--acc)}
+  .kv{display:grid;grid-template-columns:200px 1fr;gap:4px 12px;margin:6px 0}
+  .kv div:nth-child(odd){color:var(--mut)}
+  .big{font-size:26px;font-weight:700}
+  .row{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline}
+  .mut{color:var(--mut)} .ok{color:var(--ok)} .bad{color:var(--sev1)}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+  th{color:var(--mut);font-weight:500}
+  .ev{font-size:12px;color:var(--mut)}
+  .trail div{padding:2px 0}
+  .pass{color:var(--ok)} .fail{color:var(--sev1)}
+  .scn{display:flex;flex-wrap:wrap;gap:6px}
+  .scn button{padding:4px 9px}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .hist{font-size:12px}
+  .hist td:first-child{color:var(--acc);white-space:nowrap}
+  code{background:#010409;padding:1px 5px;border-radius:4px}
+  .empty{color:var(--mut);padding:40px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>🫖 CHA-BAGAN OPS AI</h1>
+  <span class="sub">Agentic AI Incident Commander · service mesh · <span id="health" class="ok">●</span></span>
+  <span style="margin-left:auto" class="sub">Observe → Attribute → Decide → Remediate → Verify</span>
+</header>
+<div class="wrap">
+  <div class="side">
+    <h2>Seed a scenario</h2>
+    <div class="scn" id="scn"></div>
+    <div style="margin-top:8px"><button onclick="resetAll()">Reset all</button></div>
+    <h2 style="margin-top:22px">Incidents</h2>
+    <div id="list"></div>
+  </div>
+  <div class="main" id="detail"><div class="empty">Seed a scenario (A–H), then select an incident.</div></div>
+</div>
+
+<script>
+const API = "";
+let sel = null;
+
+async function j(method, url, body){
+  const r = await fetch(API+url, {method, headers:{'Content-Type':'application/json'},
+    body: body?JSON.stringify(body):undefined});
+  const t = await r.json().catch(()=>({}));
+  if(!r.ok) throw Object.assign(new Error(t.message||r.statusText), {body:t, status:r.status});
+  return t;
+}
+const pct = x => (x*100).toFixed(x<0.01?3:2)+'%';
+
+async function boot(){
+  try{ await j('GET','/healthz'); }catch(e){ document.getElementById('health').className='bad'; }
+  const scn = await j('GET','/scenarios');
+  document.getElementById('scn').innerHTML = scn.map(s=>`<button onclick="seed('${s}')">${s}</button>`).join('');
+  refresh();
+}
+async function seed(s){ try{ const inc = await j('POST','/ingest/'+s); await refresh(); open_(inc.id); }catch(e){ alert(e.message); } }
+async function resetAll(){ await j('POST','/reset'); sel=null; document.getElementById('detail').innerHTML='<div class="empty">Reset.</div>'; refresh(); }
+
+async function refresh(){
+  const list = await j('GET','/incidents');
+  document.getElementById('list').innerHTML = list.length ? list.map(i=>`
+    <div class="inc ${i.id===sel?'sel':''}" onclick="open_('${i.id}')">
+      <div class="row"><b>${i.id}</b><span class="chip ${i.severity}">${i.severity}</span></div>
+      <div class="mut" style="font-size:12px">${i.title}</div>
+      <div class="st">${i.status}</div>
+    </div>`).join('') : '<div class="mut">none yet</div>';
+}
+
+async function open_(id){
+  sel=id; refresh();
+  const i = await j('GET','/incidents/'+id);
+  const ind=i.indicator, at=i.attribution, bl=i.blast, pl=i.plan;
+  const excl = ind.exclusions.map(e=>`<tr><td>${e.id}</td><td>${e.removed}</td><td>${e.removed_errors}</td>
+     <td class="mut">without: ${pct(ind.without_exclusion[e.id]||0)}</td></tr>`).join('');
+  const evid = at.evidence.map(e=>`<div class="ev">• [${e.kind}] <code>${e.ref}</code> — ${e.detail}</div>`).join('');
+  const ruled = at.ruled_out.map(r=>`<div class="ev">✗ ${r}</div>`).join('');
+  const trail = pl.guard_trail.map(g=>`<div><span class="${g.passed?'pass':'fail'}">${g.passed?'✓':'✗'}</span> ${g.guard} <span class="mut">— ${g.reason}</span></div>`).join('');
+
+  document.getElementById('detail').innerHTML = `
+    <div class="row"><h1 style="margin:0">${i.id}</h1>
+      <span class="chip ${i.severity}">${i.severity}</span>
+      <span class="st">${i.status}</span>
+      <span class="mut">${i.title}</span></div>
+    <p class="mut">${i.severity_reason}</p>
+
+    <div class="card">
+      <h2>R1 · Indicator (honest edge SLI)</h2>
+      <div class="row">
+        <div><div class="mut">raw (dashboard)</div><div class="big bad">${pct(ind.raw_error_rate)}</div></div>
+        <div style="font-size:24px" class="mut">→</div>
+        <div><div class="mut">user-visible (edge)</div><div class="big ${ind.pages?'bad':'ok'}">${pct(ind.user_error_rate)}</div></div>
+        <div><div class="mut">burn rate</div><div class="big">${ind.burn_rate}×</div></div>
+        <div><div class="mut">pages?</div><div class="big ${ind.pages?'bad':'ok'}">${ind.pages?'YES':'no'}</div></div>
+      </div>
+      <div class="mut" style="font-size:12px">${ind.window_note} · threshold ${ind.page_threshold}×</div>
+      <table style="margin-top:8px"><tr><th>exclusion</th><th>removed</th><th>of which errors</th><th>indicator without it</th></tr>${excl||'<tr><td class="mut" colspan=4>none applied</td></tr>'}</table>
+    </div>
+
+    <div class="card">
+      <h2>R2 · Attribution ${at.attributed?`<span class="ok">[${at.confidence}]</span>`:'<span class="bad">[declined]</span>'}</h2>
+      ${at.attributed ? `
+        <div class="kv">
+          <div>object</div><div><code>${at.object_kind}/${at.object_name}</code></div>
+          <div>field</div><div><code>${at.field}</code></div>
+          <div>change</div><div>${at.previous_value} → <b>${at.current_value}</b></div>
+          <div>commit</div><div><code>${at.change_event}</code> by ${at.author||'?'} @ ${at.committed_at||'?'}</div>
+          <div>mechanism</div><div>${at.mechanism||'—'}</div>
+        </div>
+        <h2>evidence</h2>${evid}
+        <h2>ruled out</h2>${ruled}`
+      : `<p class="bad">${at.decline_reason}</p>
+         <div class="mut">missing evidence:</div>${(at.missing_evidence||[]).map(m=>`<div class="ev">• ${m}</div>`).join('')}
+         ${at.ruled_out.length?('<h2>ruled out</h2>'+ruled):''}`}
+    </div>
+
+    <div class="card">
+      <h2>R3 · Blast radius & severity</h2>
+      <div class="kv">
+        <div>severity</div><div><span class="chip ${bl.severity}">${bl.severity}</span> ${bl.severity_reason}</div>
+        <div>affected services</div><div>${bl.affected_services.join(', ')||'—'}</div>
+        <div>affected routes</div><div>${bl.affected_routes.join(', ')||'—'}</div>
+        <div>user-visible / internal</div><div>${pct(bl.user_visible_error_rate)} / ${bl.internal_error_rate!=null?pct(bl.internal_error_rate):'—'}</div>
+        <div>amplification</div><div>${bl.amplification_factor?('×'+bl.amplification_factor+' '+JSON.stringify(bl.amplification_counters)):'—'}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>R4 · Plan & safety chain → <span class="st">${pl.disposition.toUpperCase()}</span></h2>
+      <div class="mut">${pl.disposition_reason}</div>
+      <div class="kv"><div>action</div><div><code>${pl.actions[0].action}</code> (${pl.actions[0].ladder_level}, ${pl.actions[0].idempotency_class}, ${pl.actions[0].reversible?'reversible':'irreversible'})</div>
+        <div>rationale</div><div>${pl.actions[0].rationale}</div></div>
+      <h2>safety chain</h2><div class="trail">${trail}</div>
+      <div class="actions">
+        <button class="primary" ${i.status==='AWAITING_APPROVAL'?'':'disabled'} onclick="approve('${i.id}')">Approve</button>
+        <button ${i.status==='AWAITING_APPROVAL'?'':'disabled'} onclick="reject('${i.id}')">Reject</button>
+        <button ${i.status==='EXECUTING'?'':'disabled'} onclick="execute('${i.id}')">Execute</button>
+        <button ${i.status==='VERIFYING'?'':'disabled'} onclick="verify('${i.id}')">Verify recovery</button>
+        <button ${i.status==='VERIFYING'&&(i.recovery&&i.recovery.verified)?'':'disabled'} onclick="close_('${i.id}')">Close</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>History (audit trail)</h2>
+      <table class="hist">${i.history.map(h=>`<tr><td>${h.event_type}</td><td class="mut">${h.actor||''}</td><td>${h.note||''}</td></tr>`).join('')}</table>
+    </div>`;
+}
+
+async function act(fn){ try{ await fn(); open_(sel); }catch(e){ alert(e.status+' '+e.message+(e.body&&e.body.detail?'\n'+e.body.detail:'')); } }
+const approve = id => act(()=>j('POST',`/incidents/${id}/approvals`,{decision:'approve',actor:'sre-demo'}));
+const reject  = id => act(()=>j('POST',`/incidents/${id}/approvals`,{decision:'reject',actor:'sre-demo',reason:'operator rejected'}));
+const execute = id => act(()=>j('POST',`/incidents/${id}/actions`,{idempotency_key:'exec-'+id,actor:'sre-demo'}));
+const verify  = id => act(()=>j('POST',`/incidents/${id}/verification`,{}));
+const close_  = id => act(()=>j('POST',`/incidents/${id}/closure`,{actor:'sre-demo'}));
+
+boot();
+</script>
+</body>
+</html>
