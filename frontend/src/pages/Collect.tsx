@@ -1,19 +1,25 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type ScenarioMeta } from "../api";
 import { can, useAuth } from "../auth";
 import { Card } from "../ui";
-
-const ADV = ["I", "J", "K", "L", "M", "N", "O", "P", "Q"];
 
 export default function Collect() {
   const { user } = useAuth();
   const [status, setStatus] = useState<any>(null);
+  const [catalog, setCatalog] = useState<ScenarioMeta[]>([]);
   const [last, setLast] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
+  const adv = catalog.filter((c) => c.band === "advanced").map((c) => c.id).filter((s) => s !== "R");
+
   const refresh = () => api.collectStatus().then(setStatus).catch((e) => setErr(e.message));
-  useEffect(() => { refresh(); const t = setInterval(refresh, 5000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    api.scenarioCatalog().then(setCatalog).catch(() => {});
+    refresh();
+    const t = setInterval(refresh, 5000);
+    return () => clearInterval(t);
+  }, []);
 
   const replay = async (s: string) => {
     setErr(""); setBusy(s);
@@ -45,11 +51,15 @@ export default function Collect() {
 
       <Card title="Replay an advanced scenario through the Collector" icon="▶">
         <div className="flex flex-wrap gap-1.5">
-          {ADV.map((s) => (
-            <button key={s} className={`btn px-2.5 py-1 ${busy === s ? "animate-pulse2" : ""}`} disabled={!can(user?.role, "seed")} onClick={() => replay(s)}>{s}</button>
-          ))}
+          {adv.map((s) => {
+            const m = catalog.find((c) => c.id === s);
+            return (
+              <button key={s} title={m ? `${m.title} — ${m.blurb}` : `scenario ${s}`}
+                className={`btn px-2.5 py-1 ${busy === s ? "animate-pulse2" : ""}`} disabled={!can(user?.role, "seed")} onClick={() => replay(s)}>{s}</button>
+            );
+          })}
         </div>
-        <div className="mt-1 text-[11px] text-slate-500">72h counters + OTLP traces/logs → forwarded to the real Collector, then ingested with tail-sampling + dedupe.</div>
+        <div className="mt-1 text-[11px] text-slate-500">72h counters + OTLP traces/logs → forwarded to the real Collector, then ingested with tail-sampling + dedupe. Hover a button to see what the scenario demonstrates.</div>
       </Card>
 
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}

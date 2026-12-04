@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type ScenarioMeta } from "../api";
 import { Card } from "../ui";
 
 export default function Analysis() {
   const [scen, setScen] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ScenarioMeta[]>([]);
   const [sel, setSel] = useState("I");
   const [obs, setObs] = useState<any>(null);
   const [cor, setCor] = useState<any>(null);
@@ -14,8 +15,14 @@ export default function Analysis() {
   const [cal, setCal] = useState<any>(null);
   const [err, setErr] = useState("");
 
-  useEffect(() => { api.analysisScenarios().then(setScen).catch(() => {}); api.metaHealth().then(setMeta).catch(()=>{}); api.calibration().then(setCal).catch(()=>{}); }, []);
+  useEffect(() => {
+    api.analysisScenarios().then(setScen).catch(() => {});
+    api.scenarioCatalog().then(setCatalog).catch(() => {});
+    api.metaHealth().then(setMeta).catch(()=>{}); api.calibration().then(setCal).catch(()=>{});
+  }, []);
   useEffect(() => { loadScenario(sel); }, [sel]);
+
+  const metaFor = (s: string) => catalog.find((c) => c.id === s);
 
   const loadScenario = async (s: string) => {
     setErr("");
@@ -35,10 +42,20 @@ export default function Analysis() {
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        {scen.map((s) => (
-          <button key={s} className={`btn px-3 py-1 ${s === sel ? "btn-primary" : ""}`} onClick={() => setSel(s)}>{s}</button>
-        ))}
+        {scen.map((s) => {
+          const m = metaFor(s);
+          return (
+            <button key={s} title={m ? `${m.title} — ${m.blurb}` : `scenario ${s}`}
+              className={`btn px-3 py-1 ${s === sel ? "btn-primary" : ""}`} onClick={() => setSel(s)}>{s}</button>
+          );
+        })}
       </div>
+      {metaFor(sel) && (
+        <div className="rounded-lg border border-line bg-ink-800/50 px-3.5 py-2 text-xs text-slate-400">
+          <b className="text-slate-200">{metaFor(sel)!.title}</b> — {metaFor(sel)!.blurb}
+          <span className="text-slate-500"> · watch for: {metaFor(sel)!.watch}</span>
+        </div>
+      )}
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}
 
       <div className="grid gap-4 md:grid-cols-2">

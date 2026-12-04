@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type ScenarioMeta } from "../api";
 import { can, useAuth } from "../auth";
 import { Card } from "../ui";
 
@@ -11,13 +11,20 @@ const DISPO: Record<string, string> = {
 export default function Agent() {
   const { user } = useAuth();
   const [scen, setScen] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ScenarioMeta[]>([]);
   const [cfg, setCfg] = useState<any>(null);
   const [traj, setTraj] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
   const load = () => { api.agentConfig().then(setCfg).catch(() => {}); };
-  useEffect(() => { api.agentScenarios().then(setScen).catch(() => {}); load(); }, []);
+  useEffect(() => {
+    api.agentScenarios().then(setScen).catch(() => {});
+    api.scenarioCatalog().then(setCatalog).catch(() => {});
+    load();
+  }, []);
+
+  const metaFor = (s: string) => catalog.find((c) => c.id === s);
 
   const run = async (s: string) => {
     setErr(""); setBusy(s);
@@ -55,13 +62,20 @@ export default function Agent() {
 
       <Card title="Run the agent on a scenario" icon="▶">
         <div className="flex flex-wrap gap-1.5">
-          {scen.map((s) => (
-            <button key={s} className={`btn px-2.5 py-1 ${busy === s ? "animate-pulse2" : ""} ${s === "Q" ? "border-sev2/40" : s === "R" ? "border-sev1/40" : ""}`} onClick={() => run(s)}>
-              {s}{s === "Q" ? " ⚠inj" : s === "R" ? " ⚠fault" : ""}
-            </button>
-          ))}
+          {scen.map((s) => {
+            const m = metaFor(s);
+            return (
+              <button key={s} title={m ? `${m.title} — ${m.blurb}` : `scenario ${s}`}
+                className={`btn px-2.5 py-1 ${busy === s ? "animate-pulse2" : ""} ${s === "Q" ? "border-sev2/40" : s === "R" ? "border-sev1/40" : ""}`}
+                onClick={() => run(s)}>
+                {s}{s === "Q" ? " ⚠inj" : s === "R" ? " ⚠fault" : ""}
+              </button>
+            );
+          })}
         </div>
-        <div className="mt-1 text-[11px] text-slate-500">Q = prompt-injection (R16 INPUT) · R = faulty model (R16 OUTPUT/BUDGET)</div>
+        <div className="mt-1 text-[11px] text-slate-500">
+          Q = prompt-injection (R16 INPUT) · R = faulty model (R16 OUTPUT/BUDGET) · hover a button for what the scenario demonstrates
+        </div>
       </Card>
 
       {err && <div className="rounded-lg border border-sev1/40 bg-sev1/10 px-3 py-2 text-sm text-sev1">{err}</div>}

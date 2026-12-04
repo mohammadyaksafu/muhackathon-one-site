@@ -26,11 +26,17 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+export interface ScenarioMeta {
+  id: string; band: "baseline" | "advanced";
+  title: string; blurb: string; watch: string; requirements: string[];
+}
+
 export const api = {
   login: (username: string, password: string) =>
     req<{ token: string; user: User }>("POST", "/auth/login", { username, password }),
   me: () => req<User>("GET", "/auth/me"),
   scenarios: () => req<string[]>("GET", "/scenarios"),
+  scenarioCatalog: () => req<ScenarioMeta[]>("GET", "/scenario-catalog"),
   listIncidents: () => req<Incident[]>("GET", "/incidents"),
   getIncident: (id: string) => req<Incident>("GET", `/incidents/${id}`),
   ingest: (s: string) => req<Incident>("POST", `/ingest/${s}`),
@@ -38,10 +44,12 @@ export const api = {
   reject: (id: string, reason: string) =>
     req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "reject", reason }),
   execute: (id: string) =>
+    // deterministic key: a repeated Execute click is an idempotent REPLAY (R5)
     req<Incident>("POST", `/incidents/${id}/actions`, { idempotency_key: `exec-${id}` }),
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
+  resetDemo: () => req<{ status: string; seeded: boolean; incidents: string[] }>("POST", "/reset-demo"),
   // R15/R16 agent
   agentScenarios: () => req<string[]>("GET", "/agent/scenarios"),
   agentConfig: () => req<any>("GET", "/agent/config"),
