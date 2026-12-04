@@ -1,0 +1,48 @@
+{
+ "labels": [
+  "connection_pool_overflow",
+  "no_healthy_upstream",
+  "crash_loop",
+  "out_of_memory",
+  "db_pool_exhausted",
+  "upstream_timeout",
+  "retry_exhausted",
+  "upstream_connect_failure",
+  "tls_error",
+  "dns_error",
+  "local_rate_limited",
+  "no_route",
+  "none"
+ ],
+ "embedding": "sentence-transformers/all-MiniLM-L6-v2 (quint8 ONNX)",
+ "architecture": "384 -> 128 ReLU -> softmax",
+ "seed": 7,
+ "trained": "2026-12-04T12:48:46+00:00",
+ "shipped_model": "refit on all templates; metrics below are from the held-out run",
+ "metrics": {
+  "split": "template-level (30% of templates per class held out, never seen in training)",
+  "train_lines": 1032,
+  "test_lines": 432,
+  "classes": 13,
+  "heldout_macro_f1": 0.731,
+  "heldout_accuracy": 0.725,
+  "challenge_accuracy": 1.0,
+  "challenge_lines": 17,
+  "per_class_f1_heldout": {
+   "connection_pool_overflow": 0.792,
+   "no_healthy_upstream": 0.462,
+   "crash_loop": 0.762,
+   "out_of_memory": 1.0,
+   "db_pool_exhausted": 0.839,
+   "upstream_timeout": 0.667,
+   "retry_exhausted": 0.716,
+   "upstream_connect_failure": 0.667,
+   "tls_error": 0.923,
+   "dns_error": 0.286,
+   "local_rate_limited": 0.923,
+   "no_route": 1.0,
+   "none": 0.472
+  },
+  "challenge_errors": []
+ }
+}
