@@ -296,7 +296,8 @@ def run_fixture_saga(name: str, doc: dict[str, Any], target_ref: str, sync_windo
             _yaml_set(f, c["field"], _safe(c["current"], "value"))
             _git_in(repo, "add", "-A")
             _git_in(repo, "commit", "-q", "-m", f"{c.get('message', 'change')} [fixture {c['sha']}]",
-                    f"--author={c.get('author', 'unknown')} <{c.get('author', 'unknown')}>")
+                    f"--author={c.get('author', 'unknown')} <{c.get('author', 'unknown')}>",
+                    *([f"--date={c['at']}"] if c.get("at") else []))   # keep the fixture's own change time
             sha_map[c["sha"]] = _git_in(repo, "rev-parse", "HEAD").stdout.strip()
         steps.append({"step": "mirror_history", "ok": True,
                       "detail": f"{len(gits)} git change(s) replayed as real commits", "compensation": "none"})
