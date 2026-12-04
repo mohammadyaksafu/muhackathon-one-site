@@ -5,8 +5,9 @@ import type { Incident } from "../types";
 import { Card, SevChip, Stat, StatusTag, pct } from "../ui";
 import Agent from "./Agent";
 import Collect from "./Collect";
+import Analysis from "./Analysis";
 
-type View = "incidents" | "agent" | "collect";
+type View = "incidents" | "agent" | "collect" | "analysis";
 
 export default function Console() {
   const { user, logout } = useAuth();
@@ -48,10 +49,10 @@ export default function Console() {
           <div className="text-[11px] text-slate-500">Observe → Attribute → Decide → Remediate → Verify</div>
         </div>
         <nav className="ml-4 flex gap-1">
-          {(["incidents", "agent", "collect"] as View[]).map((v) => (
+          {(["incidents", "agent", "collect", "analysis"] as View[]).map((v) => (
             <button key={v} onClick={() => setView(v)}
               className={`rounded-lg px-3 py-1 text-sm capitalize transition ${view === v ? "bg-accent/15 text-accent-soft" : "text-slate-400 hover:text-slate-200"}`}>
-              {v === "agent" ? "🤖 Agent" : v === "collect" ? "🛰 Collect" : "📋 Incidents"}
+              {v === "agent" ? "🤖 Agent" : v === "collect" ? "🛰 Collect" : v === "analysis" ? "🔬 Analysis" : "📋 Incidents"}
             </button>
           ))}
         </nav>
@@ -70,6 +71,7 @@ export default function Console() {
 
       {view === "agent" && <div className="min-h-0 flex-1 overflow-auto"><Agent /></div>}
       {view === "collect" && <div className="min-h-0 flex-1 overflow-auto"><Collect /></div>}
+      {view === "analysis" && <div className="min-h-0 flex-1 overflow-auto"><Analysis /></div>}
 
       <div className={`${view === "incidents" ? "grid" : "hidden"} min-h-0 flex-1 grid-cols-[300px_1fr]`}>
         {/* sidebar */}

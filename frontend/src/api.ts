@@ -50,4 +50,13 @@ export const api = {
   // R7 collect
   collectStatus: () => req<any>("GET", "/collect/status"),
   collectReplay: (s: string) => req<any>("POST", `/collect/replay/${s}`),
+  // R8-R14 analysis
+  analysisScenarios: () => req<string[]>("GET", "/analysis/scenarios"),
+  observe: (s: string) => req<any>("GET", `/observe/${s}`),
+  correlate: (s: string) => req<any>("GET", `/correlate/${s}`),
+  attributeAdvanced: (s: string) => req<any>("GET", `/attribute-advanced/${s}`),
+  remediateSaga: (s: string) => req<any>("GET", `/remediate-saga/${s}`),
+  verifyCauseSymptom: (s: string) => req<any>("GET", `/verify-cause-symptom/${s}`),
+  metaHealth: () => req<any>("GET", "/meta/health"),
+  calibration: () => req<any>("GET", "/learn/calibration"),
 };

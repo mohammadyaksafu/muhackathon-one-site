@@ -27,13 +27,13 @@ Full requirement definitions: [`02-REQUIREMENTS-MATRIX.md`](02-REQUIREMENTS-MATR
 | **R5** Execute idempotently + audit | 🟡 | execute + idempotent replay + audit trail done (simulated cluster); outbox/worker next |
 | **R6** Prove chain + close-when-closed | 🟡 | lifecycle + verify + close-refusal done; full fault-proof + escalation-on-failed-remediation next |
 | **R7** OTel Collect | ✅ | real OTel Collector stack running (`stack/`); `app/collect.py` forwards 3 signals through it, tail-samples error traces, dedupes (no double-count), degraded-mode on outage; `/collect/*` + UI |
-| **R8** 72h Observe | ⬜ | advanced fixtures ready |
-| **R9** Query Correlate | ⬜ | needs live stack adapters |
-| **R10** Mechanism Attribute | ⬜ | advanced fixtures ready |
-| **R11** Git-Saga Remediate | ⬜ | gitops variants ready |
-| **R12** cause+symptom Verify | ⬜ | scenario M ready |
-| **R13** Self-observability + alerts | ⬜ | — |
-| **R14** Calibration Learn | ⬜ | — |
+| **R8** 72h Observe | ✅ | `analysis.observe` — 4 tiers over 72h 1-min counters, counter-reset + scrape-gap + no-data, per-merchant SLI (M-1007 100%), latency SLI, low-traffic guard, Prometheus-rule export |
+| **R9** Query Correlate | ✅ | `analysis.correlate` — PromQL/LogQL/TraceQL queries (bounded), join by trace_id, gaps reported, orphan CLIENT spans kept |
+| **R10** Mechanism Attribute | ✅ | `analysis.attribute_advanced` — response_flags×reporter matrix, 4 change sources, ranked by mechanism, author/merger/bot/service-account split |
+| **R11** Git-Saga Remediate | ✅ | `analysis.remediate_saga` — 7-step compensatable saga, sync-window/flux hazards, field-level revert |
+| **R12** cause+symptom Verify | ✅ | `analysis.verify_cause_symptom` — cause-removed AND symptom-resolved with hold; metastable (M) held, no loop |
+| **R13** Self-observability + alerts | ✅ | `analysis.meta_health` — own SLO + dead-man's switch + the three 14B alerts fire/clear |
+| **R14** Calibration Learn | ✅ | `analysis.calibration` — precision/abstention/evidence-validity over A-H, post-incident review, operator-correction reuse |
 | **R15** Bounded agent | ✅ | `app/agent.py` — observe→plan→act via typed tools, autonomy L0–L3, kill switch, trajectory; `/agent/*` + UI |
 | **R16** Guardrails as code | ✅ | INPUT (Q: injection flagged), TOOL (allowlist+dry-run+idem), OUTPUT (schema+evidence-id), POLICY (no autonomy raise), BUDGET (R: loop detection stops + escalates) |
 | **R17** Load-balanced Serve | ⬜ | `stack/lb/nginx.conf` ready |

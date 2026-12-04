@@ -251,6 +251,70 @@ def collect_replay(scenario: str, user: dict = Depends(require("seed"))):
         raise NotFound("advanced-scenario", scenario)
 
 
+# ---- R8-R14 analysis ----
+from app import analysis as _an
+from app.adapters.fixtures import load_scenario as _load
+from app.core.attribution import attribute as _attr
+
+ADVANCED = list("IJKLMNOP") + ["Q"]
+
+
+@app.get("/analysis/scenarios")
+def analysis_scenarios(user: dict = Depends(require("read"))):
+    return ADVANCED
+
+
+def _adv(fn, scenario: str):
+    if scenario not in ADVANCED:
+        raise NotFound("advanced-scenario", scenario)
+    try:
+        return fn(scenario)
+    except FileNotFoundError:
+        raise NotFound("advanced-scenario", scenario)
+
+
+@app.get("/observe/{scenario}")
+def observe(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(_an.observe, scenario)
+
+
+@app.get("/correlate/{scenario}")
+def correlate(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(_an.correlate, scenario)
+
+
+@app.get("/attribute-advanced/{scenario}")
+def attribute_advanced(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(_an.attribute_advanced, scenario)
+
+
+@app.get("/remediate-saga/{scenario}")
+def remediate_saga(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(_an.remediate_saga, scenario)
+
+
+@app.get("/verify-cause-symptom/{scenario}")
+def verify_cause_symptom(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(_an.verify_cause_symptom, scenario)
+
+
+@app.get("/meta/health")
+def meta_health(user: dict = Depends(require("read"))):
+    return _an.meta_health(svc.list())
+
+
+@app.get("/learn/calibration")
+def learn_calibration(user: dict = Depends(require("read"))):
+    def run_attr(sid: str):
+        sc = _load(sid)
+        at = _attr(indicator_pages=True, metric_series=sc.metric_series, log_lines=sc.log_lines,
+                   trace_spans=sc.trace_spans, config_revisions=[c.__dict__ for c in sc.config_revisions],
+                   window=sc.window)
+        return {"attributed": at.attributed, "object_name": at.object_name,
+                "evidence_ok": len(at.evidence) >= 2}
+    return _an.calibration(run_attr)
+
+
 @app.post("/reset")
 def reset(user: dict = Depends(require("reset"))):
     svc.store.reset()
