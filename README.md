@@ -4,6 +4,8 @@
 
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
 
+**Live demo:** http://165.99.219.251:8096/ — sign in with one of the [demo roles](#8-demo-roles). To try the Log Analyzer quickly, upload [`test-logs/inventory-no-healthy-upstream.log`](test-logs/inventory-no-healthy-upstream.log).
+
 This repository contains the **working application** (`backend/` + `frontend/`) and its build plan (`docs/`). This README is the submission README required by Section 15 of the problem statement: setup, configuration, run commands, demo roles, reset/seed steps, AI approach, external dependencies, attribution and known limitations.
 
 ---
@@ -72,8 +74,12 @@ The Part II checks turn each prose expectation into assertions on the platform's
 **Prereqs:** Docker Desktop (recommended), or Python 3.10+ and Node 20+ for running without Docker.
 
 ```
-backend/    Python domain core, adapters, API, agent, analysis, chatbot, fixtures, Dockerfile
-frontend/   React + TypeScript + Tailwind operator console (Vite), Dockerfile + nginx
+backend/                 Python domain core, adapters, API, agent, analysis, chatbot, log analyzer, fixtures, Dockerfile
+  fixtures/samples/      sample logs for the Log Analyzer (regenerate: python -I backend/tools/make_sample_logs.py)
+frontend/                React + TypeScript + Tailwind operator console (Vite), Dockerfile + nginx
+test-logs/               a separate log file for testing the Log Analyzer upload (see 10.1)
+docker-compose.yml       full stack for local use (console :4000, API :8080)
+docker-compose.vps.yml   server override: console + API on :8096 only (see 7.4)
 ```
 
 ### 7.1 Configure (optional — everything works without an API key)
@@ -119,6 +125,23 @@ python -m uvicorn app.api.main:app --port 8080
 cd frontend && npm install && npm run dev        # http://localhost:5173 (proxies /api -> :8080)
 ```
 
+### 7.4 Deploy to a server (VPS)
+
+The live demo runs on an Ubuntu VPS with Docker. Ports 80 and 8080 on that host belong to other apps, so `docker-compose.vps.yml` publishes **only the frontend, on :8096**; the API is reached through the same port under `/api`, and the load balancer is not exposed.
+
+```bash
+# from your machine: copy the committed code (the repo is private) and the key file
+git archive --format=tar HEAD | ssh root@SERVER 'mkdir -p /opt/cha-bagan && tar -xf - -C /opt/cha-bagan'
+scp backend/.env root@SERVER:/opt/cha-bagan/backend/.env && ssh root@SERVER 'chmod 600 /opt/cha-bagan/backend/.env'
+
+# on the server
+cd /opt/cha-bagan
+docker compose -p cha-bagan -f docker-compose.yml -f docker-compose.vps.yml up -d --build
+ufw allow 8096/tcp                       # if the firewall is on
+```
+
+Redeploy after a change: repeat the `git archive` copy, then the `docker compose … up -d --build` line. Uploads up to 5 MB and LLM calls of up to ~90 s are allowed by both nginx configs.
+
 ## 8. Demo roles
 
 Seeded demo accounts (role switching is sufficient per the statement; production auth is out of scope):
@@ -148,7 +171,23 @@ Override them with `backend/config/users.yaml` (`users: {name: {password, role, 
 | **Bounded Agent** | autonomy/budgets/kill switch and step-by-step agent trajectories, including Q (prompt injection) and R (faulty model) |
 | **Analysis** | R8–R14 on scenarios I–Q: burn-rate ladder, correlation, mechanism-ranked attribution (verdict, discriminator, ruled-out, missing evidence), Git-saga remediation, cause+symptom verification, self-observability, calibration |
 | **Collect** | Collector health and OTLP replay with tail-sampling + dedupe |
-| **Ask CHA-BAGAN** (chat button, bottom-right) | a read-only chatbot that explains any incident or the whole fleet: why it happened, what was ruled out, why an action was held, what happens next |
+| **Ask CHA-BAGAN** (chat button, bottom-right) | a read-only chatbot that explains any incident, the whole fleet, or an uploaded log: why it happened, what was ruled out, why an action was held, what happens next |
+
+The console uses a tea-green theme (Cha-Bagan means *tea garden*); red, amber and blue are reserved for severity.
+
+### 10.1 Testing the Log Analyzer
+
+Open **Log Analyzer**, drop in `test-logs/inventory-no-healthy-upstream.log` (3,001 lines of Istio access log; generated, seed 42) and click **Analyze log**. Expected:
+
+| Check | Result |
+|---|---|
+| Verdict | **GOAL NOT MET**, pages (burn 80.78× vs. 14.4× threshold) |
+| Dashboard vs. user-visible error rate | 8.57% vs. **8.08%** — 60 health checks and 31 mesh rate-limited requests excluded |
+| Root cause | **No healthy upstream** (mesh layer), high confidence; *retries exhausted* shown as its symptom |
+| Where | `inventory-service`, 257 errors; onset ≈ 08:15 UTC |
+| Guardrail | instruction-like line **L2002** flagged and not followed |
+
+The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, healthy baseline) are checked by `python -I backend/scripts/verify_logs.py`. The AI wording varies between runs; the numbers and the verdict are computed in code.
 
 ## 11. AI approach
 
@@ -159,7 +198,8 @@ Override them with `backend/config/users.yaml` (`users: {name: {password, role, 
    - *OUTPUT*: schema validation; the model may **lower** confidence but never raise it above the computed attribution.
    - *POLICY / BUDGET*: the bounded agent (`backend/app/agent.py`) can only call allowlisted typed tools; the safety chain decides execution; identical-plan loops and tool budgets stop the agent and escalate. The kill switch drops it to L0.
 4. **Ask CHA-BAGAN chatbot** (`backend/app/chat.py`, `POST /chat`) answers only from a compact record of the incident (indicator, attribution + evidence, blast radius, plan + safety chain, audit trail). It has **no tools** — it cannot approve, execute or close; asks to act are answered with which role/button does it. Questions are treated as untrusted data and instruction-like text is flagged. If the LLM is unavailable a deterministic rules explainer answers from the same record.
-5. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
+5. **Log Analyzer** (`backend/app/logs.py`, `POST /logs/analyze`): parse → measure → detect → explain. Parsing, the error rate, the goal verdict and mechanism detection are deterministic; the model only writes the interpretation from the computed summary plus a bounded sample of lines (wrapped as `<untrusted>`). The goal line is always the computed one, the model cannot raise confidence above the detector's, and cited line numbers not in the sample are dropped. If the model fails, the rules interpretation is shown.
+6. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
 
 ## 12. External dependencies
 
@@ -180,6 +220,8 @@ Override them with `backend/config/users.yaml` (`users: {name: {password, role, 
 - **Agentic checks**: the kill switch is verified automatically; *L2→L3 level change*, *edited plan executed with the edit recorded* and *trajectory replay* are demonstrated in the console but not yet in `verify_part2.py`.
 - **Storage**: shared SQLite is fine for the demo and for two API instances; swap to Postgres for real load.
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
+- **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
+- **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. No OpenTelemetry Collector runs on the server, so the *Collect* page reports it as down there.
 - **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.
 
 ---
