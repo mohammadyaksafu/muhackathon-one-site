@@ -423,12 +423,42 @@ def logs_analyze(body: dict[str, Any] = Body(default={}), user: dict = Depends(r
 from app import chat as _chat
 
 
+# ---- scores + decision trace (explainability) ----
+from app import scores as _scores
+
+
+def _incident_scores(iid: str) -> dict[str, Any]:
+    inc = svc.get(iid)
+    if inc is None:
+        raise NotFound("incident", iid)
+    return _scores.incident_scores(inc, load_scenario(inc["scenario"]), svc.list())
+
+
+@app.get("/incidents/{iid}/scores")
+def incident_scores(iid: str, user: dict = Depends(require("read"))):
+    return _incident_scores(iid)
+
+
+@app.get("/analysis/scores/{scenario}")
+def analysis_scores(scenario: str, user: dict = Depends(require("read"))):
+    return _adv(lambda s: _scores.advanced_scores(s, bias=svc.learner.attribution_bias), scenario)
+
+
 @app.post("/chat")
 def chat(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("read"))):
     question = str(body.get("message", "")).strip()
     if not question:
         return _error("INVALID", 422, "message is required", "send {message, incident_id?, history?}")
     iid = body.get("incident_id")
+    adv = body.get("analysis_scenario")
+    if not iid and adv:
+        if adv not in ADVANCED:
+            raise NotFound("advanced-scenario", str(adv))
+        record = _scores.advanced_scores(adv, bias=svc.learner.attribution_bias)
+        record["context"] = f"advanced analysis of scenario {adv} (R8-R14)"
+        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
+        out["incident_id"] = None
+        return out
     if not iid and isinstance(body.get("log_report"), dict):
         record = _logs.chat_record(body["log_report"])
         out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)
@@ -441,6 +471,20 @@ def chat(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("
         inc = dict(inc)
         inc["history"] = svc.history(iid)
         record = _chat.incident_record(inc)
+        try:
+            sc = _incident_scores(iid)
+            record["scores"] = {"budget": {k: v for k, v in sc["budget"].items() if k != "formulas"},
+                                "formulas": sc["budget"]["formulas"],
+                                "correlation": {"top_factors": sc["correlation"]["factors"][:4],
+                                                "evidence_join_rate": sc["correlation"]["evidence_join_rate"],
+                                                "method": sc["correlation"]["method"]},
+                                "cosine": {"candidates": sc["cosine"]["candidates"][:4],
+                                           "similar_incidents": sc["cosine"]["similar_incidents"][:3],
+                                           "method": sc["cosine"]["method"]},
+                                "learning": inc.get("learning")}
+            record["decision_trace"] = sc["decision_trace"]
+        except Exception:
+            pass
     else:
         record = _chat.fleet_record(svc.list())
     out = _chat.answer(question, record, body.get("history") or [], svc.reasoner)

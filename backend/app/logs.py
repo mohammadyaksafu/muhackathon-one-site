@@ -433,6 +433,7 @@ def analyze(text: str, filename: str = "upload.log", objective: float = 0.999,
                     if len(s["lines"]) < 40: s["lines"].append(r["n"])
 
     n_err = max(1, len(errors) + len(warns))
+    hit_lines = {m: set(v["err"]) | set(v["lines"]) for m, v in scores.items()}
     findings = []
     for mech, s in sorted(scores.items(), key=lambda kv: kv[1]["score"], reverse=True):
         spec = MECHANISMS[mech]
@@ -524,6 +525,8 @@ def analyze(text: str, filename: str = "upload.log", objective: float = 0.999,
         "injection_lines": injection_lines, "sample": sample,
         "error_lines": [{"n": r["n"], "level": r["level"], "raw": r["raw"][:400]} for r in errors[:400]],
     }
+    from app.scores import log_scores
+    report["scores"] = log_scores(recs, report["findings"], hit_lines, timeline, report["slo"], MECHANISMS)
     report["rules_interpretation"] = rules_interpretation(report)
     return report
 
@@ -690,5 +693,29 @@ def chat_record(rep: dict[str, Any]) -> dict[str, Any]:
                                  for e in (rep.get("signatures") or [])[:8]],
         "errors_by_upstream": (rep.get("breakdown") or {}).get("upstreams"),
         "onset": rep.get("onset"), "interpretation": rep.get("interpretation"),
+        "scores": _log_trace(rep),
         "sample_lines": [f"L{s['n']}: {s['raw'][:300]}" for s in (rep.get("sample") or [])[:25]],
     }
+
+
+def _log_trace(rep: dict[str, Any]) -> dict[str, Any]:
+    """Scores + the rule each one fed, for the explainer."""
+    sc = rep.get("scores") or {}
+    b = sc.get("budget") or {}
+    slo = rep.get("slo") or {}
+    prim = rep.get("primary") or {}
+    trace = [
+        {"decision": "SLI", "score": b.get("sli"), "threshold": f"SLO {slo.get('objective')}",
+         "rule": "SLI = 1 - user-visible 5xx / user-visible requests (health checks and mesh rate-limit excluded)",
+         "result": "goal met" if slo.get("goal_met") else "goal NOT met" if slo.get("goal_met") is False else "not measurable"},
+        {"decision": "Burn rate", "score": slo.get("burn_rate"), "threshold": f">= {slo.get('page_threshold')}x pages",
+         "rule": "burn = user-visible error rate / (1 - SLO)", "result": "PAGE" if slo.get("pages") else "no page"},
+        {"decision": "Error budget consumed in this log", "score": b.get("budget_consumed_in_window"),
+         "threshold": "fraction of the 30-day budget", "rule": "failed / (rate x 30 days x (1 - SLO))",
+         "result": f"days to exhaust {b.get('days_to_exhaust')}"},
+        {"decision": "Root mechanism", "score": prim.get("score"),
+         "threshold": "confidence high = score >= 10 and corroborated; medium = score >= 5",
+         "rule": "Envoy flag +2.0, ERROR line +1.5, WARN +1.0, other +0.4; root = not explained by another finding",
+         "result": f"{prim.get('mechanism')} ({prim.get('confidence')})" if prim else "none"},
+    ]
+    return {"budget": b, "mechanisms": sc.get("mechanisms"), "method": sc.get("method"), "decision_trace": trace}
