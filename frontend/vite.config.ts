@@ -12,6 +12,7 @@ export default defineConfig({
         target: process.env.VITE_API_BASE || "http://localhost:8080",
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api/, ""),
+        headers: { "X-Forwarded-Prefix": "/api" }, // /api/docs (Swagger) then loads /api/openapi.json
       },
     },
   },

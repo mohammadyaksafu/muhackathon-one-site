@@ -4,7 +4,9 @@
 
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
 
-**Live demo:** http://165.99.219.251:8096/ — sign in with one of the [demo roles](#8-demo-roles). To try the Log Analyzer quickly, upload [`test-logs/inventory-no-healthy-upstream.log`](test-logs/inventory-no-healthy-upstream.log).
+**Live demo:** http://165.99.219.251:8096/ — sign in with one of the [demo roles](#8-demo-roles).
+
+**Live API docs (Swagger, try every endpoint):** http://165.99.219.251:8096/api/docs — click **Authorize**, enter `admin` / `admin123`, then pick any example from a parameter's dropdown and press **Execute**. ReDoc: http://165.99.219.251:8096/api/redoc. See [7.5 API docs for reviewers](#75-api-docs-for-reviewers). To try the Log Analyzer quickly, upload [`test-logs/inventory-no-healthy-upstream.log`](test-logs/inventory-no-healthy-upstream.log).
 
 This repository contains the **working application** (`backend/` + `frontend/`) and its build plan (`docs/`). This README is the submission README required by Section 15 of the problem statement: setup, configuration, run commands, demo roles, reset/seed steps, AI approach, external dependencies, attribution and known limitations.
 
@@ -64,7 +66,8 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 |---|---|---|
 | Part I indicator (R1), all 8 scenarios vs `cases-part1.json` | `python -I backend/scripts/verify_r1.py` | ALL R1 CHECKS PASS |
 | Part I chain (R2–R4) | `python -I backend/scripts/verify_chain.py` | expected behaviour for A–H |
-| Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 24/24 checks pass |
+| Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 31/31 checks pass |
+| Platform: worker + outbox, live adapter swap, Git saga, own OTLP traces | `python -I backend/scripts/verify_platform.py` | 31/31 checks pass |
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
 | Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
 | Scores & decision trace (SLI/SLO/budget/burn, phi and Pearson correlation, cosine similarity) | `python -I backend/scripts/verify_scores.py` | 17/17 checks pass |
@@ -144,6 +147,23 @@ ufw allow 8096/tcp                       # if the firewall is on
 ```
 
 Redeploy after a change: repeat the `git archive` copy, then the `docker compose … up -d --build` line. Uploads up to 5 MB and LLM calls of up to ~90 s are allowed by both nginx configs.
+
+### 7.5 API docs for reviewers
+
+Swagger UI is served at **`/api/docs`** through the console (`http://localhost:4000/api/docs` with Docker, `http://165.99.219.251:8096/api/docs` live) and at `/docs` directly on the API (`http://localhost:8080/docs`). Every request body and path parameter ships with **real, ready-to-run values** taken from the fixtures, in a dropdown:
+
+| Endpoint | Ready-made examples |
+|---|---|
+| `POST /auth/login`, **Authorize** | `admin`/`admin123`, `sre`/`sre123`, `viewer`/`viewer123`, and a wrong password (401) |
+| `POST /ingest/{scenario}` | A–H with their titles; then `INC-A`…`INC-H` in every `{iid}` |
+| `POST /incidents/{iid}/approvals` · `/actions` · `/plan` · `/closure` | approve / reject; idempotency key `judge-INC-A-0001`; ladder edits; negative cases (422 / 409) |
+| `POST /agent/run/{scenario}` | A–H, `Q` (prompt injection), `R` (faulty model); kill switch on/off; autonomy L0–L3 |
+| `GET /observe` · `/correlate` · `/attribute-advanced` · `/verify-cause-symptom/{scenario}` | I–Q with titles; `variant:gitops-sync-window` for the saga |
+| `POST /collect/fault/{scenario}/{fault}` | the four Collector faults |
+| `POST /logs/analyze` | excerpts of the four sample logs: DB pool exhausted, Envoy UO overflow, OOMKilled crash loop, healthy baseline |
+| `POST /chat` | about `INC-A`, the whole fleet, and advanced scenario I |
+
+Suggested 60-second walk-through: Authorize as admin → `POST /reset` → `POST /ingest/A` → `GET /incidents/INC-A` → approve → execute → `POST /incidents/INC-A/verification` → close. Every one of these examples is exercised by an automated pass over the API (all return the documented status). Behind a reverse proxy the docs follow `X-Forwarded-Prefix`, so the schema's server URL and the Authorize token URL stay correct.
 
 ## 8. Demo roles
 

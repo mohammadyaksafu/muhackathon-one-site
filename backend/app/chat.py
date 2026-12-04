@@ -156,6 +156,21 @@ def rules_answer(q: str, r: dict[str, Any]) -> dict[str, Any]:
     if "incidents" in r:
         lines = [f"- {i['id']} {i['title']} — {i['severity']}, {i['status']}: {i['cause']}" for i in r["incidents"]]
         return {"answer": "Current incidents:\n" + ("\n".join(lines) or "none"), "source": "rules"}
+    if "attribution" not in r and "mechanism_text" in r:  # advanced scenario I-Q (scores.advanced_scores)
+        b = r.get("budget") or {}
+        top = ((r.get("cosine") or {}).get("candidates") or [{}])[0]
+        parts = [f"**Scenario {r.get('scenario')} - {r.get('title')}**",
+                 f"Verdict: {r.get('verdict')}. Mechanism ({r.get('mechanism')}): {r.get('mechanism_text')}."]
+        if top.get("ref"):
+            parts.append(f"Top candidate change: {top['ref']} ({top.get('source', '')}) {top.get('change', '')}".strip())
+        if b:
+            parts.append(f"SLI {b.get('sli')} vs SLO {b.get('slo')}; burn {b.get('burn_rate')}x "
+                         f"(pages at {b.get('page_threshold')}x): {'pages' if b.get('pages') else 'no page'}.")
+        if r.get("ruled_out"):
+            parts.append("Ruled out:\n" + "\n".join(f"- {x}" for x in r["ruled_out"][:4]))
+        if r.get("missing_evidence"):
+            parts.append("Missing evidence:\n" + "\n".join(f"- {m}" for m in r["missing_evidence"][:4]))
+        return {"answer": "\n\n".join(parts), "source": "rules"}
     a, ind, pl, bl = r["attribution"], r["indicator"], r["plan"], r["blast_radius"]
     parts: list[str] = []
     if ACTION_WORDS.search(ql):
