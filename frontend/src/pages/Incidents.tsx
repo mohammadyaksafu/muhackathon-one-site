@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BrainCircuit, CheckCircle2, CircleSlash, Crosshair, Gauge, History, Inbox, MessageSquareText, RotateCcw,
-  Search, ShieldCheck, Siren, Target, XCircle, Zap,
+  Search, ShieldCheck, Siren, Target, ThumbsDown, ThumbsUp, XCircle, Zap,
 } from "lucide-react";
 import { api } from "../api";
 import { can, useAuth } from "../auth";
@@ -286,7 +286,45 @@ export function Detail({ inc, role, act, onAsk }: {
         </div>
       </Card>
 
-      <Card title="Audit trail" subtitle="every transition, actor and reason — append-only" icon={<History size={16} />} i={6}>
+      {inc.learning && <Card title="Learning from humans (reinforcement learning)" subtitle="every human decision is a reward · Q ← Q + α(r − Q) · advisory, can only make a decision more conservative"
+        icon={<BrainCircuit size={16} />} i={6}
+        right={<span className={`chip ${inc.learning.demote_to_approval ? "border-sev2/50 text-sev2" : "border-line text-slate-400"}`}>{inc.learning.demote_to_approval ? "demoted to approval" : "advisory"}</span>}>
+        <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
+          <div className="text-sm">
+            <div className="label">context</div>
+            <code className="mono-code">{inc.learning.context}</code>
+            <div className="label mt-3">learned value of <b className="text-slate-200">{inc.learning.proposed}</b></div>
+            <div className="flex items-baseline gap-2">
+              <span className={`text-2xl font-bold ${inc.learning.q > 0 ? "text-good" : inc.learning.q < 0 ? "text-sev1" : "text-slate-300"}`}>{inc.learning.q >= 0 ? "+" : ""}{inc.learning.q.toFixed(2)}</span>
+              <span className="text-xs text-slate-500">Q over {inc.learning.samples} human decision(s) · not a probability</span>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">{inc.learning.note}</p>
+            {inc.learning.last_update && <p className="mt-1 text-xs text-accent-soft">last update: {inc.learning.last_update.trigger} reward {inc.learning.last_update.reward > 0 ? "+" : ""}{inc.learning.last_update.reward} → Q {inc.learning.last_update.q_before.toFixed(2)} → {inc.learning.last_update.q_after.toFixed(2)}</p>}
+            <div className="mt-3 flex gap-2">
+              <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.feedback(inc.id, true), "Thanks — reward +1 recorded")}><ThumbsUp size={14} className="mr-1 inline" />Good call</ActBtn>
+              <ActBtn show ok={can(role, "approve")} onClick={() => act(() => api.feedback(inc.id, false), "Recorded — reward −1")}><ThumbsDown size={14} className="mr-1 inline" />Bad call</ActBtn>
+            </div>
+          </div>
+          <div>
+            <div className="label mb-1">learned ranking of alternatives (rules still pick the action)</div>
+            {inc.learning.ranking.map((r) => {
+              const w = Math.min(100, Math.abs(r.q) * 100);
+              return (
+                <div key={r.action} className="mb-1.5 text-xs">
+                  <div className="flex justify-between"><code className="text-slate-300">{r.action}</code><span className="font-mono text-slate-500">{r.samples ? `${r.q >= 0 ? "+" : ""}${r.q.toFixed(2)} · n=${r.samples}` : "no data"}</span></div>
+                  <div className="relative mt-0.5 h-1.5 rounded bg-ink-900">
+                    <div className="absolute left-1/2 top-0 h-full w-px bg-line" />
+                    {r.samples > 0 && <div className={`absolute top-0 h-full rounded ${r.q >= 0 ? "left-1/2 bg-good" : "right-1/2 bg-sev1"}`} style={{ width: `${w / 2}%` }} />}
+                  </div>
+                </div>
+              );
+            })}
+            <p className="mt-2 text-[11px] text-slate-500">Rewards: approve +0.5 · reject −1 · verified recovery +1 · failed recovery −1 · close +0.3 · 👍 +1 · 👎 −1</p>
+          </div>
+        </div>
+      </Card>}
+
+      <Card title="Audit trail" subtitle="every transition, actor and reason — append-only" icon={<History size={16} />} i={7}>
         <ol className="relative space-y-2.5 border-l border-line pl-5">
           {(inc.history ?? []).map((h, k) => (
             <motion.li key={k} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: k * 0.02 }} className="relative text-xs">

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Activity, Compass, FlaskConical, GitPullRequestArrow, HeartPulse, Link2, ShieldCheck, Target } from "lucide-react";
+import { Activity, BrainCircuit, Compass, FlaskConical, GitPullRequestArrow, HeartPulse, Link2, ShieldCheck, Target } from "lucide-react";
 import { useApp } from "../store";
-import { Card, PageHeader } from "../ui";
+import { Card, PageHeader, useToast } from "../ui";
+import { can, useAuth } from "../auth";
 
 export default function Analysis() {
   const { titleOf } = useApp();
@@ -16,8 +17,16 @@ export default function Analysis() {
   const [meta, setMeta] = useState<any>(null);
   const [cal, setCal] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [pol, setPol] = useState<any>(null);
+  const { user } = useAuth();
+  const toast = useToast();
+  const loadPolicy = () => api.learnPolicy().then(setPol).catch(() => {});
+  const correct = async (ref: string) => {
+    try { const r = await api.correct(sel, ref); setAtt(r.attribution_after); loadPolicy(); toast("ok", `Correction learned: ${ref} marked as the cause`); }
+    catch (e: any) { toast("err", e.message); }
+  };
 
-  useEffect(() => { api.analysisScenarios().then(setScen).catch(() => {}); api.metaHealth().then(setMeta).catch(()=>{}); api.calibration().then(setCal).catch(()=>{}); }, []);
+  useEffect(() => { api.analysisScenarios().then(setScen).catch(() => {}); api.metaHealth().then(setMeta).catch(()=>{}); api.calibration().then(setCal).catch(()=>{}); loadPolicy(); }, []);
   useEffect(() => { loadScenario(sel); }, [sel]);
 
   const loadScenario = async (s: string) => {
@@ -86,7 +95,8 @@ export default function Analysis() {
             {att.candidates_ranked_by_mechanism.slice(0, 4).map((c: any, i: number) => (
               <div key={i} className={`rounded-lg px-2.5 py-1.5 text-xs ${c.relevance >= 3 ? "bg-good/10" : c.relevance < 0 ? "bg-ink-900/40 opacity-70" : "bg-ink-900/60"}`}>
                 <div className="flex items-center gap-2"><span className="text-accent-soft">{c.source}</span><code className="mono-code">{c.ref}</code>
-                  <span className="ml-auto font-mono text-slate-500">rel {c.relevance}{c.minutes_before != null ? ` · ${c.minutes_before} min before` : ""}</span></div>
+                  <span className="ml-auto font-mono text-slate-500">rel {c.relevance}{c.learned_bonus ? ` (rules ${c.rule_relevance} ${c.learned_bonus > 0 ? "+" : ""}${c.learned_bonus} learned)` : ""}{c.minutes_before != null ? ` · ${c.minutes_before} min before` : ""}</span>
+                  {i > 0 && can(user?.role, "approve") && <button className="chip border-accent/40 text-accent-soft hover:bg-accent/10" title="Teach the platform: this is the real cause" onClick={() => correct(String(c.ref))}>this is the cause</button>}</div>
                 {c.why.length > 0 && <div className="mt-0.5 text-slate-500">{c.why.join("; ")}</div>}
               </div>
             ))}
@@ -128,6 +138,22 @@ export default function Analysis() {
             <div><div className="label">evidence validity</div><div className="text-xl font-bold text-good">{cal.evidence_path_validity ?? "—"}</div></div>
           </div>
           <div className="mt-2 text-xs text-slate-400">{cal.post_incident_review}</div>
+        </Card>}
+
+        {/* RL from human triggers */}
+        {pol && <Card title="Reinforcement learning from human triggers" subtitle={pol.algorithm} icon={<BrainCircuit size={16} />}
+          right={can(user?.role, "reset") ? <button className="chip border-line text-slate-400 hover:text-white" onClick={() => api.learnReset().then(loadPolicy)}>reset learning</button> : undefined}>
+          <div className="text-xs text-slate-400">α = {pol.alpha} · demote auto→approval when Q ≤ {pol.demote_below} over ≥ {pol.min_samples} decisions · {pol.total_events} human signal(s) learned</div>
+          <div className="label mt-3 mb-1">Q-table (context × action)</div>
+          {pol.q_table.length === 0 ? <div className="text-xs text-slate-500">no human decisions yet — approve, reject, verify, close or rate an incident to teach it</div> :
+            <table className="w-full text-xs"><thead><tr className="text-left text-slate-500"><th className="font-normal">context</th><th className="font-normal">action</th><th className="text-right font-normal">Q</th><th className="text-right font-normal">n</th></tr></thead>
+              <tbody>{pol.q_table.map((r: any, i: number) => <tr key={i} className="border-t border-line/50"><td className="py-1 font-mono text-slate-300">{r.context}</td><td>{r.action}</td>
+                <td className={`text-right font-mono ${r.q > 0 ? "text-good" : r.q < 0 ? "text-sev1" : ""}`}>{r.q >= 0 ? "+" : ""}{r.q.toFixed(2)}</td><td className="text-right font-mono text-slate-500">{r.n}</td></tr>)}</tbody></table>}
+          {pol.corrections.length > 0 && <><div className="label mt-3 mb-1">attribution corrections (bonus added to the rule score)</div>
+            {pol.corrections.map((c: any, i: number) => <div key={i} className="text-xs"><span className={c.bonus > 0 ? "text-good" : "text-sev1"}>{c.bonus > 0 ? "+" : ""}{c.bonus}</span> <span className="font-mono text-slate-400">{c.feature}</span> <span className="text-slate-600">n={c.n}</span></div>)}</>}
+          {pol.events.length > 0 && <><div className="label mt-3 mb-1">recent human signals</div>
+            {pol.events.slice(0, 8).map((e: any) => <div key={e.seq} className="text-xs text-slate-500"><span className="text-slate-300">{e.trigger}</span> {e.reward > 0 ? "+" : ""}{e.reward} · {e.incident_id} · {e.q_before.toFixed(2)} → {e.q_after.toFixed(2)} {e.actor ? `· ${e.actor}` : ""}</div>)}</>}
+          <div className="mt-3 text-[11px] text-slate-500">{pol.safety}</div>
         </Card>}
       </div>
     </div>

@@ -6,7 +6,7 @@ through the state machine. Execution against the mesh is simulated and labelled.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -19,6 +19,8 @@ from app.core.attribution import attribute
 from app.core.blast import assess
 from app.core.remediation import propose_action_for, run_safety_chain
 from app.core.slo import compute_indicator
+from app.core.models import GuardDecision
+from app.learning import Learner, context_key
 
 
 class IncidentService:
@@ -31,6 +33,7 @@ class IncidentService:
         except Exception:
             self.agent_cfg = {}
         self.reasoner = get_reasoner(self.agent_cfg)
+        self.learner = Learner(self.store, (self.agent_cfg or {}).get("learning"))
 
     # ---------- ingest / analyse ----------
     def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
@@ -96,6 +99,16 @@ class IncidentService:
             emergency_pattern=self.safety.get("emergency_pattern", "^EMERGENCY-"),
             autonomy_for_action=self._autonomy(action.action),
         )
+        # Reinforcement learning from human triggers: advisory, conservative-only (app/learning.py)
+        ctx = context_key(asdict(attr), blast.severity)
+        advice = self.learner.advise(ctx, action.action, attr.attributed, plan.disposition)
+        if advice["demote_to_approval"]:
+            plan = replace(plan, requires_approval=True, auto_executable=False, disposition="await_approval",
+                           disposition_reason=advice["note"],
+                           guard_trail=[*plan.guard_trail, GuardDecision("learned_human_preference", False, advice["note"])])
+        else:
+            plan = replace(plan, guard_trail=[*plan.guard_trail,
+                           GuardDecision("learned_human_preference", True, advice["note"])])
         self._event(iid, "plan_proposed", note=f"{action.action} -> {plan.disposition}: {plan.disposition_reason}")
 
         status = self._status_from_plan(attr, plan)
@@ -117,6 +130,7 @@ class IncidentService:
             "reasoning": asdict(reasoning),
             "recovery": None, "closure": None,
             "simulated_recovered": False,
+            "learning": advice,
         }
         self.store.put_incident(incident)
         return incident
@@ -128,7 +142,7 @@ class IncidentService:
         inc["status"] = "EXECUTING"
         self.store.put_incident(inc)
         self._event(iid, "approval_requested", actor=actor, note="approved by operator")
-        return inc
+        return self._learn(inc, "approve", actor)
 
     def reject(self, iid: str, actor: str, reason: str) -> dict[str, Any]:
         inc = self._require(iid)
@@ -136,7 +150,7 @@ class IncidentService:
         inc["status"] = "NEEDS_REVIEW"
         self.store.put_incident(inc)
         self._event(iid, "action_refused", actor=actor, note=f"rejected: {reason}")
-        return inc
+        return self._learn(inc, "reject", actor, reason)
 
     def execute(self, iid: str, idempotency_key: str, actor: str = "operator") -> dict[str, Any]:
         inc = self._require(iid)
@@ -174,7 +188,7 @@ class IncidentService:
             inc["status"] = "PLANNING"
             self._event(iid, "incident_escalated", note="recovery not observed; returned to planning")
         self.store.put_incident(inc)
-        return inc
+        return self._learn(inc, "verified_recovery" if recovered else "failed_recovery", "verifier")
 
     def close(self, iid: str, actor: str) -> dict[str, Any]:
         inc = self._require(iid)
@@ -189,6 +203,24 @@ class IncidentService:
         self.store.put_incident(inc)
         self._event(iid, "incident_resolved", actor=actor,
                     note=f"closed; budget consumed {inc['indicator']['budget_consumed_fraction']:.4f}")
+        return self._learn(inc, "close", actor)
+
+    def feedback(self, iid: str, good: bool, actor: str, note: str = "") -> dict[str, Any]:
+        """Explicit human rating of the attribution + plan (thumbs up / down)."""
+        inc = self._require(iid)
+        return self._learn(inc, "feedback_good" if good else "feedback_bad", actor, note)
+
+    def _learn(self, inc: dict[str, Any], trigger: str, actor: Optional[str], note: str = "") -> dict[str, Any]:
+        ctx = (inc.get("learning") or {}).get("context") or context_key(inc.get("attribution") or {}, inc.get("severity"))
+        action = (inc.get("plan") or {}).get("actions", [{}])[0].get("action", "escalate")
+        upd = self.learner.reward(incident_id=inc["id"], context=ctx, action=action,
+                                  trigger=trigger, actor=actor, note=note)
+        if upd:
+            self._event(inc["id"], "learning_updated", actor=actor, note=(
+                f"RL {trigger}: reward {upd['reward']:+} -> Q({ctx}, {action}) "
+                f"{upd['q_before']:+.2f} -> {upd['q_after']:+.2f} (n={upd['samples']})"))
+            inc.setdefault("learning", {})["last_update"] = upd
+            self.store.put_incident(inc)
         return inc
 
     # ---------- reads ----------

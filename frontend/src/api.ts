@@ -68,4 +68,8 @@ export const api = {
   verifyCauseSymptom: (s: string) => req<any>("GET", `/verify-cause-symptom/${s}`),
   metaHealth: () => req<any>("GET", "/meta/health"),
   calibration: () => req<any>("GET", "/learn/calibration"),
+  learnPolicy: () => req<any>("GET", "/learn/policy"),
+  learnReset: () => req<any>("POST", "/learn/reset"),
+  feedback: (id: string, good: boolean) => req<Incident>("POST", `/incidents/${id}/feedback`, { good }),
+  correct: (scenario: string, ref: string) => req<any>("POST", "/learn/correction", { scenario, ref }),
 };

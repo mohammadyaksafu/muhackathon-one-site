@@ -233,7 +233,7 @@ def _ev_text(ev: dict) -> str:
     return " ".join(str(ev.get(k) or "") for k in ("path", "field", "flag", "resource", "app", "image", "message"))
 
 
-def attribute_advanced(scenario: str) -> dict[str, Any]:
+def attribute_advanced(scenario: str, bias=None) -> dict[str, Any]:
     """Rank change events by the failure MECHANISM (never by recency).
 
     1. Classify 5xx/429 by response_flags x reporter (deltas over the window):
@@ -381,6 +381,8 @@ def attribute_advanced(scenario: str) -> dict[str, Any]:
                          "bot": (ev.get("initiated_by") in ("auto-sync", "self-heal"))
                                 or "bot@" in str(ev.get("author") or "")},
             "relevance": relevance, "why": why,
+            "feature": f"{ev['source']}:{ev.get('path') or ev.get('flag') or ev.get('resource') or ev.get('image') or '?'}"
+                       f":{ev.get('field') or ''}",
         })
     # a later commit that restores an earlier commit's previous value is a REVERT
     # (remediation), not a cause: it inherits no blame.
@@ -398,6 +400,16 @@ def attribute_advanced(scenario: str) -> dict[str, Any]:
         if cand["ref"] in revert_shas:
             cand["relevance"] = -1
             cand["why"] = ["revert of the causal change (remediation, not a cause)"]
+    # R14: reuse operator corrections (reinforcement learning from human triggers).
+    # A bounded, learned bonus per candidate feature; the rule score stays visible.
+    if bias:
+        for cand in candidates:
+            b, n = bias(cand)
+            cand["rule_relevance"] = cand["relevance"]
+            if n and b:
+                cand["relevance"] = cand["relevance"] + b
+                cand["why"].append(f"operator corrections: {b:+g} (learned from {n} correction(s))")
+            cand["learned_bonus"] = b
     candidates.sort(key=lambda c: c["relevance"], reverse=True)  # stable: never by recency
 
     if mechanism != "latent" and error_spans == 0:

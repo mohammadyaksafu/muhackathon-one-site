@@ -36,3 +36,23 @@ budgets:                    # per incident unless stated
 approvals:
   timeout_minutes: 10
   on_timeout: escalate      # never auto-approve
+
+# Reinforcement learning from human triggers (app/learning.py).
+# A tabular contextual bandit: every human decision is a reward signal that
+# updates Q(context, action). The learned policy is ADVISORY and may only make
+# a decision MORE conservative (auto -> await_approval); it can never raise
+# autonomy, skip a guard, or execute anything (R16).
+learning:
+  enabled: true
+  alpha: 0.3                 # learning rate: Q <- Q + alpha * (reward - Q)
+  rewards:                   # human trigger -> reward
+    approve: 0.5             # operator approved the proposed action
+    reject: -1.0             # operator rejected it
+    verified_recovery: 1.0   # action executed and recovery verified
+    failed_recovery: -1.0    # action executed, recovery NOT observed
+    close: 0.3               # human closed the incident
+    feedback_good: 1.0       # thumbs-up on the attribution / plan
+    feedback_bad: -1.0       # thumbs-down
+  demote_below: -0.3         # Q at or below this (with min_samples) demotes auto -> await_approval
+  min_samples: 2
+  correction_bonus_cap: 2.0  # max |bonus| an operator correction adds to an attribution candidate

@@ -45,4 +45,12 @@ export interface Incident {
   narrative: string; reasoning: Reasoning;
   recovery?: { verified: boolean; method: string } | null;
   history?: HistoryEvent[];
+  learning?: Learning;
+}
+
+export interface Learning {
+  context: string; proposed: string; q: number; samples: number;
+  demote_to_approval: boolean; note: string; policy: string;
+  ranking: { action: string; q: number; samples: number }[];
+  last_update?: { trigger: string; reward: number; q_before: number; q_after: number; samples: number };
 }

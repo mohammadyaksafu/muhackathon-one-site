@@ -285,7 +285,43 @@ def correlate(scenario: str, user: dict = Depends(require("read"))):
 
 @app.get("/attribute-advanced/{scenario}")
 def attribute_advanced(scenario: str, user: dict = Depends(require("read"))):
-    return _adv(_an.attribute_advanced, scenario)
+    return _adv(lambda s: _an.attribute_advanced(s, bias=svc.learner.attribution_bias), scenario)
+
+
+# ---- Reinforcement learning from human triggers (app/learning.py) ----
+@app.get("/learn/policy")
+def learn_policy(user: dict = Depends(require("read"))):
+    return svc.learner.snapshot()
+
+
+@app.post("/incidents/{iid}/feedback")
+def incident_feedback(iid: str, body: dict[str, Any] = Body(default={}), user: dict = Depends(require("approve"))):
+    if not isinstance(body.get("good"), bool):
+        return _error("INVALID", 422, "good must be true or false", "thumbs up = true, thumbs down = false")
+    return svc.feedback(iid, body["good"], actor=body.get("actor") or user.get("sub", "operator"),
+                        note=str(body.get("note", ""))[:200])
+
+
+@app.post("/learn/correction")
+def learn_correction(body: dict[str, Any] = Body(default={}), user: dict = Depends(require("approve"))):
+    scenario, ref = body.get("scenario"), body.get("ref")
+    if scenario not in ADVANCED:
+        raise NotFound("advanced-scenario", str(scenario))
+    att = _an.attribute_advanced(scenario, bias=svc.learner.attribution_bias)
+    cands = att["candidates_ranked_by_mechanism"]
+    chosen = next((c for c in cands if str(c["ref"]) == str(ref)), None)
+    if chosen is None:
+        raise NotFound("candidate", str(ref))
+    res = svc.learner.correct_attribution(scenario=scenario, chosen=chosen, top=cands[0] if cands else None,
+                                          actor=user.get("sub", "operator"))
+    res["attribution_after"] = _an.attribute_advanced(scenario, bias=svc.learner.attribution_bias)
+    return res
+
+
+@app.post("/learn/reset")
+def learn_reset(user: dict = Depends(require("reset"))):
+    svc.learner.reset()
+    return {"status": "learning reset"}
 
 
 @app.get("/remediate-saga/{scenario}")

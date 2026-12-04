@@ -66,6 +66,7 @@ The statement has two parts and **both are required**. Part I describes R1–R6 
 | Part I chain (R2–R4) | `python -I backend/scripts/verify_chain.py` | expected behaviour for A–H |
 | Part II scenarios I–R + kill switch vs `cases-part2.json` | `python -I backend/scripts/verify_part2.py` | 24/24 checks pass |
 | Log Analyzer on the four sample logs (root cause, goal met, pages, causal chain, injection flag) | `python -I backend/scripts/verify_logs.py` | 19/19 checks pass |
+| Reinforcement learning from human triggers (Q updates, demotion, never raises autonomy, correction reuse) | `python -I backend/scripts/verify_learning.py` | 15/15 checks pass |
 
 The Part II checks turn each prose expectation into assertions on the platform's output (e.g. *"recent commit explicitly ruled out"*, *"mesh exonerated, upstream dependency named"*, *"cause removed, symptom persists"*). They never compare against a hard-coded SHA, so regenerated fixtures still exercise the logic.
 
@@ -199,7 +200,11 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
    - *POLICY / BUDGET*: the bounded agent (`backend/app/agent.py`) can only call allowlisted typed tools; the safety chain decides execution; identical-plan loops and tool budgets stop the agent and escalate. The kill switch drops it to L0.
 4. **Ask CHA-BAGAN chatbot** (`backend/app/chat.py`, `POST /chat`) answers only from a compact record of the incident (indicator, attribution + evidence, blast radius, plan + safety chain, audit trail). It has **no tools** — it cannot approve, execute or close; asks to act are answered with which role/button does it. Questions are treated as untrusted data and instruction-like text is flagged. If the LLM is unavailable a deterministic rules explainer answers from the same record.
 5. **Log Analyzer** (`backend/app/logs.py`, `POST /logs/analyze`): parse → measure → detect → explain. Parsing, the error rate, the goal verdict and mechanism detection are deterministic; the model only writes the interpretation from the computed summary plus a bounded sample of lines (wrapped as `<untrusted>`). The goal line is always the computed one, the model cannot raise confidence above the detector's, and cited line numbers not in the sample are dropped. If the model fails, the rules interpretation is shown.
-6. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
+6. **Reinforcement learning from human triggers** (`backend/app/learning.py`, settings in `backend/config/agent.yaml` → `learning:`). A tabular contextual bandit (one-step RL). The context is `<object kind>.<field>|<severity>` (e.g. `DestinationRule.maxConnections|SEV-1`), the arm is the proposed ladder action, and every human decision is a reward: approve +0.5, reject −1, verified recovery +1, failed recovery −1, close +0.3, 👍 +1, 👎 −1. Update: `Q ← Q + α(r − Q)`, α = 0.3, stored in SQLite (`rl_q`, `rl_events`) so both API instances share it.
+   - **Effect:** when humans keep scoring an action badly in a context (Q ≤ −0.3 over ≥ 2 decisions), a later incident in that context is **demoted from auto-run to approval**, with a failed `learned_human_preference` guard in the safety trail. Alternatives are ranked by learned value for the operator.
+   - **Operator corrections (R14):** on *Analysis → R10*, "this is the cause" gives that candidate's change (source + path + field, never a SHA) +1 and the wrongly ranked top candidate −1 (capped at ±2). Later attributions add this bonus to the rule score and show both numbers.
+   - **Safety:** learning is advisory and conservative-only. It never explores by trying actions, never raises autonomy, never skips a guard, never approves or executes. Q is a learned value, not a probability. No neural network is trained.
+7. **Provider**: OpenAI (default) or Anthropic, chosen by `LLM_PROVIDER`.
 
 ## 12. External dependencies
 
@@ -222,6 +227,7 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
 - **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
 - **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. No OpenTelemetry Collector runs on the server, so the *Collect* page reports it as down there.
+- **Reinforcement learning** is a small tabular bandit learned only from demo decisions; with few samples it changes little, and it is deliberately limited to making decisions more conservative. `POST /reset` keeps what was learned; `POST /learn/reset` (or *Analysis → reset learning*) clears it.
 - **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.
 
 ---
