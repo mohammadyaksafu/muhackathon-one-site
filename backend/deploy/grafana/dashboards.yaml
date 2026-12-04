@@ -1,0 +1,4 @@
+apiVersion: 1
+providers:
+  - { name: cha-bagan, folder: CHA-BAGAN, type: file, disableDeletion: true, allowUiUpdates: false,
+      options: { path: /var/lib/grafana/dashboards } }

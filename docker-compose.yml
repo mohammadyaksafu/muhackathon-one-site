@@ -118,8 +118,9 @@ services:
     image: prom/prometheus:v2.54.1
     container_name: cha-prometheus
     restart: unless-stopped
+    # UI served under /prometheus/ through the console (read-only: no admin API, no remote-write)
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=3d",
-              "--web.enable-remote-write-receiver"]
+              "--web.external-url=/prometheus/", "--web.route-prefix=/"]
     volumes: ["./backend/deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
     mem_limit: 384m
 
@@ -137,6 +138,29 @@ services:
     command: ["-config.file=/etc/tempo.yaml"]
     volumes: ["./backend/stack/tempo.yaml:/etc/tempo.yaml:ro"]
     mem_limit: 384m
+
+  grafana:                        # dashboards + Explore over all three backends, at /grafana/ (read-only viewer)
+    image: grafana/grafana:11.2.2
+    container_name: cha-grafana
+    restart: unless-stopped
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:4000/grafana/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer      # reviewers can look, nobody can change anything
+      GF_USERS_VIEWERS_CAN_EDIT: "true"       # lets a Viewer use Explore (queries only; nothing is saved)
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/platform.json
+    volumes:
+      - ./backend/stack/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./backend/deploy/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/cha-bagan.yaml:ro
+      - ./backend/deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 384m
+    depends_on: [prometheus, loki, tempo]
 
 volumes:
   appdata:

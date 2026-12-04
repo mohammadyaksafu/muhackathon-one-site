@@ -116,9 +116,11 @@ docker compose up --build -d          # frontend + api-1 + api-2 + nginx LB + wo
 docker compose logs -f
 docker compose down                   # stop   (add -v to also wipe the shared data volume)
 
-# the OpenTelemetry Collector and its backends (R7) start with the app (internal ports only).
-# The standalone stack with Grafana on :3000 is still available for local exploring:
-#   docker compose -f backend/stack/docker-compose.yml up -d
+# the OpenTelemetry Collector, Prometheus, Loki, Tempo and Grafana (R7) start with the app.
+# They are reached read-only through the console's nginx:
+#   http://localhost:4000/grafana/     dashboards + Explore (anonymous viewer)
+#   http://localhost:4000/prometheus/  Prometheus UI
+#   http://localhost:4000/loki/api/v1/labels · http://localhost:4000/tempo/api/search   (GET only)
 
 # R17 failover demo: the console keeps working while one API instance is down
 docker compose stop api-1   &&   docker compose start api-1
@@ -265,7 +267,7 @@ The four built-in samples (pool overflow, OOM crash loop, DB pool exhausted, hea
 - **Storage**: shared SQLite is fine for the demo and for two API instances; swap to Postgres for real load.
 - **Auth**: seeded demo accounts with HMAC tokens — not production identity.
 - **Log Analyzer** detection is pattern-based (Envoy response flags + message signatures). A log without HTTP status codes cannot be measured against the goal — the page says so instead of guessing. Sample and test logs are generated, not captured from a live cluster. Uploads are limited to 5 MB.
-- **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. The Collector and its backends run inside the compose network with no published ports, so Grafana is not exposed there.
+- **Live demo**: plain HTTP on port 8096; the demo accounts are public, so anyone with the link can use the configured OpenAI key. The Collector and its backends have no published ports; Grafana (anonymous, read-only viewer), the Prometheus UI and the Loki/Tempo read APIs are reachable through the console at `/grafana/`, `/prometheus/`, `/loki/` and `/tempo/` (GET only for Loki and Tempo).
 - **Local ML** (M2) is trained on phrasings we wrote, not real customer logs: 73% macro-F1 on unseen wording, so it never decides alone. Weakest classes are `dns_error`, `no_healthy_upstream` and `none`. The API image is about 150 MB larger (onnxruntime + model).
 - **Reinforcement learning** is a small tabular bandit learned only from demo decisions; with few samples it changes little, and it is deliberately limited to making decisions more conservative. `POST /reset` keeps what was learned; `POST /learn/reset` (or *Analysis → reset learning*) clears it.
 - **LLM output** is non-deterministic in wording; all *decisions* are deterministic and guarded in code.

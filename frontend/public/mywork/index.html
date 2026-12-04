@@ -52,6 +52,7 @@
   .chip:hover { border-color: var(--accent); text-decoration: none; }
   .chip.c { border-color: rgba(60,207,126,.35); }
   .chip.a { border-color: rgba(108,180,255,.35); }
+  .chip.o { border-color: rgba(255,170,80,.45); }
   .chip.v { border-color: rgba(163,224,90,.3); color: var(--muted); cursor: default; }
   .chip .k { color: var(--dim); margin-right: 4px; }
   button.chip { cursor: pointer; font-family: inherit; }
@@ -75,7 +76,7 @@
 <header class="top"><div class="wrap">
   <div class="brand">CHA-BAGAN OPS AI <small>· my work</small></div>
   <nav class="jump">
-    <a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
+    <a href="#obs">Grafana · Prometheus · Loki · Tempo</a><a href="#part1">R1–R6</a><a href="#part2">R7–R14, R17</a><a href="#agent">R15–R16</a><a href="#scenarios">Scenarios A–R</a><a href="#c14">14C</a><a href="#evidence">Automated evidence</a>
   </nav>
 </div></header>
 
@@ -101,6 +102,33 @@
       <div class="tile"><b>Live check</b><span>runs the call now against this server and shows the key numbers</span></div>
     </div>
   </section>
+
+  <h2 class="sec" id="obs">Observability stack · Grafana, Prometheus, Loki, Tempo</h2>
+  <p class="secnote">The real OpenTelemetry pipeline behind R7 and R13, running next to the platform. Read-only: anyone can look, nobody can change anything.</p>
+
+  <article class="req" id="OBS">
+    <div class="rid">Obs</div>
+    <h3>Open the backends the Collector writes to</h3>
+    <div class="what">The platform and the replayed scenarios send OTLP to the Collector, which writes metrics to <b>Prometheus</b>, logs to <b>Loki</b> and traces to <b>Tempo</b>. <b>Grafana</b> shows all three, with a ready dashboard for the platform itself. Tip: press <i>replay through Collector</i> under R7 first, then refresh Grafana Explore to see the new logs and traces.</div>
+    <div class="links">
+      <a class="chip o" href="/grafana/d/cha-bagan-platform" target="_blank"><span class="k">grafana</span>Platform dashboard (R13 · R17)</a>
+      <a class="chip o" data-explore="prom" href="/grafana/explore" target="_blank"><span class="k">grafana</span>Explore metrics (Prometheus)</a>
+      <a class="chip o" data-explore="loki" href="/grafana/explore" target="_blank"><span class="k">grafana</span>Explore logs (Loki)</a>
+      <a class="chip o" data-explore="tempo" href="/grafana/explore" target="_blank"><span class="k">grafana</span>Explore traces (Tempo)</a>
+      <a class="chip o" href="/grafana/connections/datasources" target="_blank"><span class="k">grafana</span>data sources</a>
+    </div>
+    <div class="links">
+      <a class="chip o" href="/prometheus/graph?g0.expr=sum%20by%20(job)%20(up)&g0.tab=1" target="_blank"><span class="k">prometheus</span>query UI</a>
+      <a class="chip o" href="/prometheus/targets" target="_blank"><span class="k">prometheus</span>scrape targets</a>
+      <a class="chip o" href="/prometheus/graph?g0.expr=sum%20by%20(instance)%20(rate(cha_http_requests_total%5B1m%5D))&g0.tab=0&g0.range_input=30m" target="_blank"><span class="k">prometheus</span>requests per API instance</a>
+      <a class="chip o" href="/loki/api/v1/labels" target="_blank"><span class="k">loki</span>labels (API)</a>
+      <a class="chip o" href="/loki/ready" target="_blank"><span class="k">loki</span>ready</a>
+      <a class="chip o" href="/tempo/api/search?limit=20" target="_blank"><span class="k">tempo</span>recent traces (API)</a>
+      <a class="chip o" href="/tempo/ready" target="_blank"><span class="k">tempo</span>ready</a>
+      <button class="chip" data-check="OBS" type="button">▶ live check</button>
+    </div>
+    <div class="live" data-out="OBS"></div>
+  </article>
 
   <h2 class="sec" id="part1">Part I · R1–R6</h2>
   <p class="secnote">The minimum complete chain on scenarios A–H: measure honestly → attribute with evidence → measure impact → decide safely → execute → prove and close.</p>
@@ -239,6 +267,10 @@
       <a class="chip c" href="/#collect" target="_blank"><span class="k">console</span>Collect</a>
       <a class="chip a" href="/api/docs#/collect/collect_fault_collect_fault__scenario___fault__post" target="_blank"><span class="k">api</span>inject a fault</a>
       <a class="chip a" href="/api/docs#/collect/collect_replay_collect_replay__scenario__post" target="_blank"><span class="k">api</span>replay through Collector</a>
+      <a class="chip o" href="/grafana/d/cha-bagan-platform" target="_blank"><span class="k">grafana</span>dashboard</a>
+      <a class="chip o" data-explore="tempo" href="/grafana/explore" target="_blank"><span class="k">tempo</span>traces in Grafana</a>
+      <a class="chip o" data-explore="loki" href="/grafana/explore" target="_blank"><span class="k">loki</span>logs in Grafana</a>
+      <a class="chip o" href="/prometheus/targets" target="_blank"><span class="k">prometheus</span>targets</a>
       <span class="chip v">verify_platform.py · 8 Collector-fault checks</span>
       <button class="chip" data-check="R7" type="button">▶ live check</button>
     </div>
@@ -593,6 +625,22 @@
         `failovers so far: ${p.failovers_total}`,
         ...(m.degraded_modes || []).map((d) => `${d.degraded ? "degraded" : "ok"} · ${d.dependency}: ${d.mode}`)].join("\n");
     },
+    async OBS() {
+      const t = async (u) => { try { const r = await fetch(u); return [r.status, r.ok ? await r.text() : ""]; } catch (e) { return [0, String(e)]; } };
+      const out = [];
+      const [ps, pb] = await t("/prometheus/api/v1/query?query=" + encodeURIComponent("up"));
+      try { out.push(`prometheus ${ps} · up: ` + JSON.parse(pb).data.result.map((r) => `${r.metric.job}@${r.metric.instance}=${r.value[1]}`).join(", ")); } catch { out.push(`prometheus ${ps}`); }
+      const [ls, lb] = await t("/loki/api/v1/labels");
+      try { out.push(`loki ${ls} · labels: ` + JSON.parse(lb).data.join(", ")); } catch { out.push(`loki ${ls}`); }
+      const [ts, tb] = await t("/tempo/api/search?limit=20");
+      try { out.push(`tempo ${ts} · recent traces: ` + JSON.parse(tb).traces.length); } catch { out.push(`tempo ${ts}`); }
+      const [gs, gb] = await t("/grafana/api/health");
+      try { out.push(`grafana ${gs} · version ${JSON.parse(gb).version} · database ${JSON.parse(gb).database}`); } catch { out.push(`grafana ${gs}`); }
+      if ([ps, ls, ts, gs].some((x) => x !== 200)) throw new Error(out.join("
+"));
+      return out.join("
+");
+    },
     async R7() {
       const s = await get("/collect/status");
       return `Collector ${s.collector_url} · reachable=${s.collector_reachable} · mode: ${s.mode}${s.degraded ? " (labelled degraded mode: data buffered, nothing double-counted)" : ""}`;
@@ -676,6 +724,21 @@
     btn.disabled = false;
   });
 })();
+</script>
+<script>
+  // Grafana Explore deep links (one pane, last hour) for each backend
+  (function () {
+    const Q = {
+      prom: { datasource: "prom", queries: [{ refId: "A", expr: "sum by (instance) (rate(cha_http_requests_total[1m]))", datasource: { type: "prometheus", uid: "prom" } }] },
+      loki: { datasource: "loki", queries: [{ refId: "A", expr: '{service_name=~".+"}', datasource: { type: "loki", uid: "loki" } }] },
+      tempo: { datasource: "tempo", queries: [{ refId: "A", queryType: "traceql", query: "{}", limit: 20, datasource: { type: "tempo", uid: "tempo" } }] },
+    };
+    document.querySelectorAll("a[data-explore]").forEach((a) => {
+      const q = Q[a.dataset.explore];
+      const panes = { a: { ...q, range: { from: "now-1h", to: "now" } } };
+      a.href = "/grafana/explore?schemaVersion=1&orgId=1&panes=" + encodeURIComponent(JSON.stringify(panes));
+    });
+  })();
 </script>
 </body>
 </html>

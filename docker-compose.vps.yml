@@ -6,3 +6,6 @@ services:
   frontend:
     ports: !override
       - "8096:80"
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: http://165.99.219.251:8096/grafana/
