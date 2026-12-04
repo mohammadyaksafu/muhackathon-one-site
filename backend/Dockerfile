@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements-runtime.txt
 COPY app ./app
 COPY config ./config
 COPY fixtures ./fixtures
+COPY models ./models
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1

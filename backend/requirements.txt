@@ -17,3 +17,9 @@ openai>=1.40,<4
 pytest==8.3.4
 httpx==0.28.1
 import-linter==2.1          # architecture test: core must not import adapters
+
+# Local ML runtime + training (backend/ml/train_log_classifier.py)
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+tokenizers>=0.19,<1
+scikit-learn>=1.4        # training only; not needed at runtime
