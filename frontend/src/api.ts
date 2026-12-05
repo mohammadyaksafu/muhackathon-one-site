@@ -55,7 +55,7 @@ export const api = {
   scenarios: () => req<string[]>("GET", "/scenarios"),
   listIncidents: () => req<Incident[]>("GET", "/incidents"),
   getIncident: (id: string) => req<Incident>("GET", `/incidents/${id}`),
-  ingest: (s: string) => req<Incident>("POST", `/ingest/${s}`),
+  ingest: (s: string, newRun = false) => req<Incident>("POST", `/ingest/${s}${newRun ? "?new_run=true" : ""}`),
   approve: (id: string) => req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "approve" }),
   reject: (id: string, reason: string) =>
     req<Incident>("POST", `/incidents/${id}/approvals`, { decision: "reject", reason }),
@@ -90,6 +90,7 @@ export const api = {
   verify: (id: string) => req<Incident>("POST", `/incidents/${id}/verification`),
   close: (id: string) => req<Incident>("POST", `/incidents/${id}/closure`, {}),
   reset: () => req<{ status: string }>("POST", "/reset"),
+  resetDemo: () => req<{ status: string; seeded: boolean; incidents: string[] }>("POST", "/reset-demo"),
   catalog: () => req<{ id: string; title: string; part: "I" | "II" }[]>("GET", "/scenarios/catalog"),
   // `language` is a code from chatVoice() or "auto" (follow the question); `lang` is the language of the answer, for its voice
   chat: (message: string, incident_id: string | null, history: { role: string; content: string }[], log_report?: unknown, analysis_scenario?: string, language = "auto") =>

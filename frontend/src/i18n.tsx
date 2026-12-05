@@ -114,7 +114,7 @@ const BN: Record<string, string> = {
   "Agent recommendation": "এজেন্টের সুপারিশ", "Run agent on this incident": "এই ইনসিডেন্টে এজেন্ট চালান",
   "R15 · the agent proposes; a human approves through the normal path": "R15 · এজেন্ট প্রস্তাব দেয়; মানুষ স্বাভাবিক পথে অনুমোদন দেয়",
   "The agent has not run on this incident yet.": "এই ইনসিডেন্টে এজেন্ট এখনও চলেনি।",
-  "Search incidents…": "ইনসিডেন্ট খুঁজুন…", "reset all": "সব রিসেট", "awaiting": "অপেক্ষমাণ", "resolved": "সমাধান হয়েছে",
+  "Search incidents…": "ইনসিডেন্ট খুঁজুন…", "reset all": "সব রিসেট", "reset demo": "ডেমো রিসেট", "Demo board re-seeded": "ডেমো বোর্ড আবার সাজানো হয়েছে", "New incident per replay": "প্রতি রিপ্লেতে নতুন ইনসিডেন্ট", "awaiting": "অপেক্ষমাণ", "resolved": "সমাধান হয়েছে",
   "Watch it live": "লাইভ দেখুন", "Approve the agent's proposal": "এজেন্টের প্রস্তাব অনুমোদন করুন",
 
   // ---- agent page ----

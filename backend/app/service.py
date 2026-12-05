@@ -121,14 +121,23 @@ class IncidentService:
         self._reasoner_override = value
 
     # ---------- ingest / analyse ----------
-    def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
-        with telemetry.span("pipeline.ingest", kind="pipeline", scenario=scenario_id):
-            return self._ingest(scenario_id, service)
+    def ingest(self, scenario_id: str, service: str = "payments-api", iid: Optional[str] = None,
+               new_run: bool = False) -> dict[str, Any]:
+        """Run the full pipeline on a scenario and record it as an incident.
 
-    def _ingest(self, scenario_id: str, service: str) -> dict[str, Any]:
+        By default the id is the stable "INC-{scenario}" (documented, linkable, used by the agent
+        and the judges' walk-through); a re-ingest replaces that row. `new_run=True` records the
+        replay as its own incident "INC-{scenario}-{MMDDHHMM}-{4hex}", so the board grows with
+        every replay. An explicit `iid` pins the id.
+        """
+        if iid is None:
+            iid = f"INC-{scenario_id}-{_short_run_id()}" if new_run else f"INC-{scenario_id}"
+        with telemetry.span("pipeline.ingest", kind="pipeline", scenario=scenario_id):
+            return self._ingest(scenario_id, service, iid)
+
+    def _ingest(self, scenario_id: str, service: str, iid: str) -> dict[str, Any]:
         with telemetry.span("collect.load_fixture", scenario=scenario_id):
             sc = load_scenario(scenario_id)
-        iid = f"INC-{scenario_id}"
         obj = service_objective(self.slo, service)
 
         with telemetry.span("observe.indicator"):
@@ -789,3 +798,10 @@ def _summary(sc: Scenario, ind, attr, blast, plan) -> str:
     first = plan.actions[0].action if plan.actions else "none"
     return (f"{blast.severity}: user-visible {ind.user_error_rate:.3%} (burn {ind.burn_rate}x). "
             f"Cause: {cause}. Plan: {first} -> {plan.disposition}.")
+
+
+def _short_run_id() -> str:
+    """Short, URL-safe run suffix (UTC minute + entropy) for per-run incident ids."""
+    import secrets
+
+    return datetime.now(timezone.utc).strftime("%m%d%H%M") + "-" + secrets.token_hex(2)

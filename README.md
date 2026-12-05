@@ -251,7 +251,9 @@ ssh root@SERVER 'cd /opt/cha-bagan && docker compose -p cha-bagan -f docker-comp
 ## 10. Data: seed and reset
 
 - **Seed:** *Incidents* → a scenario card (A–H), *Dashboard* → **Seed A–H**, or `POST /ingest/{A..H}`. Scenarios I–Q replay through the Collector on *Collect* and are analysed on *Analysis*.
-- **Reset:** *Incidents* → **reset all** (admin) or `POST /reset`; `docker compose down -v` wipes the volume.
+- **Demo board:** on first start the board is seeded with A–H already worked by the demo users (INC-A closed by the SRE, INC-B auto-fixed, C/F awaiting approval, D/E/G/H escalated). *Incidents* → **reset demo** (admin) or `POST /reset-demo` restores it.
+- **Replays:** re-seeding a scenario replaces `INC-A`; switch on **New incident per replay** (or `POST /ingest/A?new_run=true`) to record each replay as its own incident (`INC-A-12051530-1f2e`).
+- **Reset:** *Incidents* → **reset all** (admin) or `POST /reset` (stays empty after a restart); `docker compose down -v` wipes the volume.
 - Data persists in SQLite on the shared volume and is shared by both API instances and the worker.
 
 ## 11. Testing and CI/CD

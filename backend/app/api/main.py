@@ -18,6 +18,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from app.adapters.fixtures import FIXTURES_DIR, load_scenario
 from app.auth import authenticate, issue_token
 from app.collect import CollectStage
+from app import demo_data as _demo
+from app.demo_data import seed_demo
+from app.scenarios import catalog as _catalog_meta
 from app.service import Conflict, NotFound
 from app.core.lifecycle import InvalidTransition
 from app import telemetry
@@ -174,6 +177,30 @@ def scenarios():
     return SCENARIOS
 
 
+@app.get("/scenario-catalog")
+def scenario_catalog_meta():
+    """Human-facing metadata (title, blurb, what to watch for, requirement band) for every demo scenario."""
+    return _catalog_meta()
+
+
+@app.on_event("startup")
+def _seed_demo_data() -> None:
+    """Section 15 persistent demo data: on first start the board is seeded with A-H already worked
+    by the demo users (INC-A closed, INC-B auto-fixed, the rest open or escalated). Runs in the
+    background so boot never waits on the model; a kv marker makes it run once (CHA_DEMO_SEED=0: off)."""
+    import os
+    import threading
+    if os.environ.get("CHA_DEMO_SEED", "1") == "0":
+        return
+
+    def _run() -> None:
+        try:
+            seed_demo(svc)
+        except Exception as e:  # noqa: BLE001 - demo seeding must never break the API
+            print(f"[demo] seed skipped: {e}")
+    threading.Thread(target=_run, name="demo-seed", daemon=True).start()
+
+
 # ---- incidents ----
 @app.get("/incidents")
 def list_incidents(status: StatusQ = None, severity: SeverityQ = None, service: ServiceQ = None,
@@ -192,10 +219,13 @@ def get_incident(iid: IncidentId, user: dict = Depends(require("read"))):
 
 
 @app.post("/ingest/{scenario}")
-def ingest(scenario: PartIScenario, user: dict = Depends(require("seed"))):
+def ingest(scenario: PartIScenario, new_run: bool = False, user: dict = Depends(require("seed"))):
+    """Run the pipeline on a scenario. The incident id is the stable `INC-{scenario}` (a re-ingest
+    replaces it); with `new_run=true` the replay is recorded as its own incident
+    `INC-{scenario}-{MMDDHHMM}-{4hex}`, so the board grows with every replay."""
     if scenario not in SCENARIOS:
         raise NotFound("scenario", scenario)
-    return svc.ingest(scenario)
+    return svc.ingest(scenario, new_run=new_run)
 
 
 @app.post("/incidents/{iid}/approvals")
@@ -609,7 +639,14 @@ def learn_calibration(user: dict = Depends(require("read"))):
 @app.post("/reset")
 def reset(user: dict = Depends(require("reset"))):
     svc.store.reset()
+    svc.store.set_kv(_demo.MARKER, {"done": True, "v": "reset"})   # an explicit reset stays empty after a restart
     return {"status": "reset"}
+
+
+@app.post("/reset-demo")
+def reset_demo(user: dict = Depends(require("reset"))):
+    """Wipe the store and re-seed the demo board (the README's reset/seed step)."""
+    return {"status": "re-seeded", **seed_demo(svc, fresh=True)}
 
 
 # ---- scenario catalog (names for the console) ----
@@ -657,7 +694,7 @@ _TAG_RULES = [("/auth", "auth"), ("/healthz", "health"), ("/readyz", "health"), 
               ("/agent", "agent"), ("/lab", "agent"), ("/collect", "collect"), ("/logs", "logs"), ("/chat", "chat"),
               ("/learn", "learning"), ("/incidents/{iid}/feedback", "learning"),
               ("/incidents", "incidents"), ("/ingest", "incidents"), ("/history", "incidents"),
-              ("/scenarios", "incidents"), ("/services", "incidents"), ("/slo", "incidents"),
+              ("/scenarios", "incidents"), ("/scenario-catalog", "incidents"), ("/services", "incidents"), ("/slo", "incidents"),
               ("/observe", "analysis"), ("/correlate", "analysis"), ("/attribute-advanced", "analysis"),
               ("/analysis", "analysis"), ("/remediate-saga", "analysis"), ("/verify-cause-symptom", "analysis"),
               ("/ml", "analysis"), ("/changes", "analysis"), ("/git/history", "analysis"), ("/otel", "collect")]
