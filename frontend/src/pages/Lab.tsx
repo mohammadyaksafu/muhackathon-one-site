@@ -9,6 +9,8 @@ import { can, useAuth } from "../auth";
 import { useApp } from "../store";
 import { Card, PageHeader, Spinner, StatusTag, useToast } from "../ui";
 import { useT } from "../i18n";
+import { Detail } from "./Incidents";
+import type { Incident } from "../types";
 
 const TOOL_ICON: Record<string, JSX.Element> = {
   query_metrics: <Activity size={13} />, query_logs: <FileSearch size={13} />, get_trace: <Route size={13} />,
@@ -44,7 +46,7 @@ function Chart({ series, threshold }: { series: any[]; threshold: number }) {
 
 export default function Lab() {
   const { user } = useAuth();
-  const { incidents, refresh, openIncident } = useApp();
+  const { incidents, refresh, openIncident, openChat } = useApp();
   const toast = useToast();
   const t = useT();
   const [st, setSt] = useState<any>(null);
@@ -117,6 +119,12 @@ export default function Lab() {
       refresh();
     } catch (e: any) { toast("err", e.message); }
     setBusy(false);
+  };
+
+  // the same actions as the Incidents page, so the full incident below is live here too
+  const act = async (fn: () => Promise<Incident>, ok?: string) => {
+    try { const u = await fn(); if (u?.id) setInc(await api.getIncident(u.id)); await refresh(); if (ok) toast("ok", ok); }
+    catch (e: any) { toast("err", `${e.status || ""} ${e.message}`); }
   };
 
   const copy = (s: string) => { navigator.clipboard?.writeText(s); toast("ok", t("Copied")); };
@@ -301,12 +309,37 @@ export default function Lab() {
                 className={`flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-xs ${s.status === "refused" ? "bg-sev1/10" : "bg-white/[0.03]"}`}>
                 <span className="mt-0.5 text-accent-soft">{TOOL_ICON[s.tool] || <Wrench size={13} />}</span>
                 <span className="w-40 shrink-0 font-mono text-slate-200">{s.tool}</span>
-                <span className="text-slate-400">{s.result}</span>
+                <span className="min-w-0 flex-1">
+                  {s.reason && <span className="block text-slate-200">{s.reason}</span>}
+                  <span className="block text-slate-400">{s.result}</span>
+                  {(s.guards || []).length > 0 && (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {(s.guards || []).map((g: any, k: number) => (
+                        <span key={k} className={`rounded px-1.5 py-px text-[10px] ring-1 ${s.status === "refused" ? "bg-sev1/10 text-sev1 ring-sev1/30" : "bg-good/5 text-good/80 ring-good/20"}`}>
+                          {s.status === "refused" ? "✕" : "✓"} {typeof g === "string" ? g : g.guard || g.name}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </span>
               </motion.div>
             ))}
             {traj.stopped_reason && <div className="pt-1 text-[11px] text-slate-500">{traj.stopped_reason}</div>}
           </div>
         </Card>
+      )}
+
+      {inc && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 px-1">
+            <ShieldCheck size={16} className="text-accent-soft" />
+            <h2 className="text-sm font-semibold text-slate-100">{inc.id}: {t("the full incident")}</h2>
+            <span className="text-[11px] text-slate-500">{t("AI reasoning, honest indicator, evidence chain, safety chain, actions and audit trail, computed from the live data")}</span>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-line/70 bg-ink-900/40">
+            <Detail inc={inc as Incident} role={user?.role} act={act} onAsk={(seed) => openChat(inc.id, seed)} />
+          </div>
+        </div>
       )}
 
       {labIncidents.length > 1 && (
