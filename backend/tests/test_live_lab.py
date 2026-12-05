@@ -61,9 +61,10 @@ class FakeGH:
     def branch(self, name, from_branch="main"):
         self.branches.setdefault(name, self.branches[from_branch])
 
-    def put(self, path, text, blob_sha, branch, message):
+    def put(self, path, text, blob_sha, branch, message, author=None):
         assert blob_sha == "blob-" + self.branches[branch]
-        self.commit(text, "cha-bagan-ops", 0, message, branch=branch)
+        sha = self.commit(text, (author or {}).get("name", "cha-bagan-ops"), 0, message, branch=branch)
+        return {"commit": {"sha": sha, "html_url": f"https://github.com/{self.repo}/commit/{sha}"}}
 
     def open_pr(self, head, title, body, base="main"):
         for p in self.prs:
@@ -209,3 +210,18 @@ def test_set_field_changes_one_value_and_refuses_unsafe_input():
     assert old == "20" and new == FILE.format(n=200)
     with pytest.raises(ValueError):
         github_lab.set_field(FILE, "x.maxConnections", "1; rm -rf /")
+
+
+def test_console_pool_card_commits_as_the_operator_or_as_a_bot(rig, admin, viewer, client):
+    gh = rig["gh"]
+    r = client.post("/lab/pool", json={"value": 20, "bot": False}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["before"] == 200 and gh.history[0]["commit"]["author"]["name"] == "admin"
+    assert "maxConnections: 20" in gh.file("x")[0]
+    assert client.post("/lab/pool", json={"value": 20}, headers=admin).json()["changed"] is False
+    r = client.post("/lab/pool", json={"value": 10, "bot": True}, headers=admin)
+    assert gh.history[0]["commit"]["author"]["name"] == "ci-bot-chaos" and r.json()["bot"] is True
+    assert client.post("/lab/pool", json={"value": 7}, headers=admin).status_code == 422
+    assert client.post("/lab/pool", json={"value": 20}, headers=viewer).status_code == 403
+    client.post("/lab/pool", json={"value": 200}, headers=admin)
+    assert "maxConnections: 200" in gh.file("x")[0]

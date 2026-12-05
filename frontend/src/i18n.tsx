@@ -114,7 +114,7 @@ const BN: Record<string, string> = {
   "Agent recommendation": "এজেন্টের সুপারিশ", "Run agent on this incident": "এই ইনসিডেন্টে এজেন্ট চালান",
   "R15 · the agent proposes; a human approves through the normal path": "R15 · এজেন্ট প্রস্তাব দেয়; মানুষ স্বাভাবিক পথে অনুমোদন দেয়",
   "The agent has not run on this incident yet.": "এই ইনসিডেন্টে এজেন্ট এখনও চলেনি।",
-  "Search incidents…": "ইনসিডেন্ট খুঁজুন…", "reset all": "সব রিসেট", "reset demo": "ডেমো রিসেট", "Demo board re-seeded": "ডেমো বোর্ড আবার সাজানো হয়েছে", "New incident per replay": "প্রতি রিপ্লেতে নতুন ইনসিডেন্ট", "awaiting": "অপেক্ষমাণ", "resolved": "সমাধান হয়েছে",
+  "Search incidents…": "ইনসিডেন্ট খুঁজুন…", "reset all": "সব রিসেট", "reset demo": "ডেমো রিসেট", "Break it: from here or your terminal": "ভাঙুন: এখান থেকে বা টার্মিনাল থেকে", "Set maxConnections in the repo": "রিপোতে maxConnections ঠিক করুন", "now": "এখন", "commit as a bot (ci-bot-chaos)": "বট হিসেবে কমিট (ci-bot-chaos)", "A bot change: at autonomy L3 the agent reverts it alone.": "বটের পরিবর্তন: L3 অটোনমিতে এজেন্ট নিজেই রিভার্ট করে।", "Committed as you: the agent finds it and asks you to approve the revert.": "আপনার নামে কমিট: এজেন্ট এটি খুঁজে পেয়ে রিভার্টের অনুমোদন চাইবে।", "Restore 200 (manual fix)": "২০০ ফিরিয়ে দিন (হাতে ঠিক করা)", "set L3": "L3 করুন", "back to L1": "L1-এ ফিরুন", "Pushed": "পুশ হয়েছে", "Autonomy": "অটোনমি", "Demo board re-seeded": "ডেমো বোর্ড আবার সাজানো হয়েছে", "New incident per replay": "প্রতি রিপ্লেতে নতুন ইনসিডেন্ট", "awaiting": "অপেক্ষমাণ", "resolved": "সমাধান হয়েছে",
   "Watch it live": "লাইভ দেখুন", "Approve the agent's proposal": "এজেন্টের প্রস্তাব অনুমোদন করুন",
 
   // ---- agent page ----

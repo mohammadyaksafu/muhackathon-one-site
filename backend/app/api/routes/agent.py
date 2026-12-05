@@ -92,6 +92,29 @@ def lab_status(user: dict = Depends(require("read"))):
     return lab.status(svc)
 
 
+@router.post("/lab/pool")
+def lab_pool(body: dict[str, Any] = Body(default={}, examples=[{"value": 20, "bot": False}, {"value": 10, "bot": True},
+                                                               {"value": 200, "bot": False}]),
+             user: dict = Depends(require("execute"))):
+    """Change `maxConnections` in the lab repo from the console (a real commit to main, as
+    scripts/break.sh does). `bot: true` commits as ci-bot-chaos. Values: 10, 20, 30, 50, 100, 200."""
+    from app import lab
+    from app.adapters.remediation.github_lab import GitHubError
+    try:
+        value = int(body.get("value"))
+    except (TypeError, ValueError):
+        return _error("INVALID", 422, "value is required", f"one of {lab.POOL_VALUES}")
+    try:
+        r = lab.change_pool(value, bool(body.get("bot")), user.get("sub", "operator"))
+    except ValueError as e:
+        return _error("INVALID", 422, str(e), "")
+    except GitHubError as e:
+        return _error("GITHUB", 502, "the lab repo could not be changed", str(e))
+    svc._event("platform", "lab_pool_changed", actor=user.get("sub", "operator"),
+               note=f"maxConnections -> {value} ({'bot' if body.get('bot') else 'human'}) {str(r.get('sha') or '')[:7]}")
+    return r
+
+
 def _agent_actions_last_hour() -> int:
     """R16 BUDGET: executed agent actions in the last hour, platform-wide (shared store)."""
     cutoff = time.time() - 3600
