@@ -13,9 +13,39 @@ from typing import Any, Optional
 
 ADV = Path(__file__).resolve().parents[1] / "fixtures" / "advanced"
 STEP_S = 60
-# tier -> (window_points, factor) ; windows at 1-minute step
-TIERS = [(1, 60, 14.4), (2, 360, 6.0), (3, 1440, 3.0), (4, 4320, 1.0)]
-OBJECTIVE = 0.999
+# R1 for Part II: the objective and the burn-rate tiers come from config/slo.yaml plus the
+# operator's live override (the API registers svc.slo as the provider), never from constants.
+_SLO_PROVIDER = None
+_UNITS = {"m": 1, "h": 60, "d": 1440}
+
+
+def set_slo_provider(fn) -> None:
+    global _SLO_PROVIDER
+    _SLO_PROVIDER = fn
+
+
+def _slo() -> dict:
+    if _SLO_PROVIDER is not None:
+        try:
+            return _SLO_PROVIDER()
+        except Exception:
+            pass
+    from app.config import load_slo
+    return load_slo()
+
+
+def objective(service: str = "payments-api") -> float:
+    from app.config import service_objective
+    return service_objective(_slo(), service)
+
+
+def tiers() -> list[tuple[int, int, float]]:
+    """(tier, window points at a 1-minute step, burn factor) from burn_rate_ladder."""
+    out = []
+    for t in _slo().get("burn_rate_ladder", []):
+        w = str(t["long"])
+        out.append((int(t["tier"]), int(float(w[:-1]) * _UNITS[w[-1]]), float(t["factor"])))
+    return out or [(1, 60, 14.4), (2, 360, 6.0), (3, 1440, 3.0), (4, 4320, 1.0)]
 
 
 VARIANTS = sorted(p.stem for p in (ADV / "variants").glob("*.json")) if (ADV / "variants").exists() else []
@@ -90,13 +120,14 @@ def observe(scenario: str) -> dict[str, Any]:
                 if is_err:
                     err_cum[i] += v
 
-    tiers = []
-    for tier, pts, factor in TIERS:
+    tiers_out = []
+    obj = objective()
+    for tier, pts, factor in tiers():
         tot = _window_delta(total_cum, pts)
         err = _window_delta(err_cum, pts)
         rate = err / tot if tot else 0.0
-        burn = rate / (1 - OBJECTIVE)
-        tiers.append({"tier": tier, "window_hours": pts * STEP_S / 3600,
+        burn = rate / (1 - obj)
+        tiers_out.append({"tier": tier, "window_hours": pts * STEP_S / 3600,
                       "error_rate": round(rate, 5), "burn": round(burn, 2),
                       "factor": factor, "fires": burn >= factor})
 
@@ -128,7 +159,7 @@ def observe(scenario: str) -> dict[str, Any]:
     tot_1h = _window_delta(total_cum, 60)
     return {
         "scenario": scenario, "title": d.get("title"),
-        "tiers": tiers,
+        "tiers": tiers_out,
         "counter_reset_detected": reset,
         "scrape_gap_detected": gap,
         "no_data_alert": gap,
@@ -137,7 +168,7 @@ def observe(scenario: str) -> dict[str, Any]:
             if _window_delta(total_cum, 4320) else 0.0,
         "merchants": merchants,
         "latency_sli": latency,
-        "prometheus_rule": _slo_rule_export(scenario, tiers),
+        "prometheus_rule": _slo_rule_export(scenario, tiers_out),
     }
 
 
@@ -148,7 +179,7 @@ def _slo_rule_export(scenario: str, tiers: list) -> str:
         "groups:\n- name: cha-bagan-slo\n  rules:\n"
         f"  - alert: PaymentsErrorBudgetBurn\n"
         f"    expr: (sum(rate(istio_requests_total{{response_code=~\"5..\",destination_service=\"payments-api\"}}[{int(cond['window_hours'])}h]))\n"
-        f"           / sum(rate(istio_requests_total{{destination_service=\"payments-api\"}}[{int(cond['window_hours'])}h]))) > {(1-OBJECTIVE)*cond['factor']:.4f}\n"
+        f"           / sum(rate(istio_requests_total{{destination_service=\"payments-api\"}}[{int(cond['window_hours'])}h]))) > {(1-objective())*cond['factor']:.4f}\n"
         f"    labels: {{severity: page, tier: \"{cond['tier']}\"}}\n"
         f"    annotations: {{summary: \"burn {cond['burn']}x over {int(cond['window_hours'])}h\"}}\n"
     )

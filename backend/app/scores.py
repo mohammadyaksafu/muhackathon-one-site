@@ -317,7 +317,7 @@ def advanced_scores(scenario: str, bias=None) -> dict[str, Any]:
     t1 = ob["tiers"][0]
     tot_1h, err_1h = sum(tot[-60:]), sum(err[-60:])
     rps = sum(tot) / (len(tot) * step) if tot else None
-    budget = budget_block(an.OBJECTIVE, t1["error_rate"], int(sum(err)), rps, t1["burn"], t1["factor"])
+    budget = budget_block(an.objective(), t1["error_rate"], int(sum(err)), rps, t1["burn"], t1["factor"])
     budget["window"] = "SLI and burn over the last 1 h; budget consumed over the full 72 h of counters"
     budget["tiers"] = ob["tiers"]
 
@@ -347,8 +347,8 @@ def advanced_scores(scenario: str, bias=None) -> dict[str, Any]:
                       "change_onset_r": onset_r, "minutes_before": c.get("minutes_before")})
     top = cands[0] if cands else None
     trace = [
-        _row("Observe", "SLI (1 h)", f"{budget['sli']:.4%}", f"SLO {an.OBJECTIVE:.3%}", "SLI = 1 - 5xx/total at payments-api",
-             "below SLO" if t1["error_rate"] > 1 - an.OBJECTIVE else "meets SLO", f"{int(err_1h)} failed of {int(tot_1h)} in the last hour"),
+        _row("Observe", "SLI (1 h)", f"{budget['sli']:.4%}", f"SLO {an.objective():.3%}", "SLI = 1 - 5xx/total at payments-api",
+             "below SLO" if t1["error_rate"] > 1 - an.objective() else "meets SLO", f"{int(err_1h)} failed of {int(tot_1h)} in the last hour"),
         _row("Observe", "Burn-rate ladder", ", ".join(f"T{t['tier']} {t['burn']}x" for t in ob["tiers"]),
              "14.4x / 6x / 3x / 1x", "multi-window ladder over 72 h of 1-minute counters",
              "fires: " + (", ".join(f"T{t['tier']}" for t in ob["tiers"] if t["fires"]) or "none"),

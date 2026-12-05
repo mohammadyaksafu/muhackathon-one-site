@@ -40,6 +40,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 svc = IncidentService()
+from app import analysis as _an_slo
+_an_slo.set_slo_provider(lambda: svc.slo)   # R1: Part II reads the live objective too
 telemetry.init(svc.store)
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
 
