@@ -6,6 +6,26 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 export type Lang = "en" | "bn";
 
 const BN: Record<string, string> = {
+  // ---- live lab ----
+  "Live Lab": "লাইভ ল্যাব", "Break a real mesh from Git · the agent fixes it": "গিট থেকে আসল মেশ ভাঙুন · এজেন্ট ঠিক করবে",
+  "A real Envoy sidecar, real traffic and a real GitHub repo: break it from your terminal, watch the agent fix it":
+    "আসল Envoy সাইডকার, আসল ট্রাফিক আর আসল GitHub রিপো: টার্মিনাল থেকে ভাঙুন, এজেন্টকে ঠিক করতে দেখুন",
+  "Live traffic: payments-api → ledger-service": "লাইভ ট্রাফিক: payments-api → ledger-service",
+  "lab off": "ল্যাব বন্ধ", "FAILING": "ব্যর্থ হচ্ছে", "healthy": "সুস্থ", "5xx rate (15 s)": "5xx হার (১৫ সে.)",
+  "requests / s": "রিকোয়েস্ট / সে.", "GitOps: Git is the source of truth": "GitOps: গিটই সত্যের উৎস",
+  "repo": "রিপো", "token": "টোকেন", "set": "আছে", "missing": "নেই", "not configured": "কনফিগার করা হয়নি",
+  "synced commit": "সিঙ্ক হওয়া কমিট", "last check": "শেষ চেক", "ago": "আগে",
+  "Break it from your terminal": "টার্মিনাল থেকে ভাঙুন", "Copied": "কপি হয়েছে",
+  "the sync applies your commit to Envoy in ~10 s → 503 UO (pool overflow)": "সিঙ্ক ~১০ সেকেন্ডে আপনার কমিট Envoy-তে বসায় → 503 UO (পুল ওভারফ্লো)",
+  "the detector sees the error budget burn and opens INC-LAB-n": "ডিটেক্টর এরর বাজেট পুড়তে দেখে INC-LAB-n খোলে",
+  "the agent investigates the live data and finds your commit": "এজেন্ট লাইভ ডেটা তদন্ত করে আপনার কমিট খুঁজে পায়",
+  "a revert PR is opened and merged (after your approval, or alone at L3 for a bot)": "রিভার্ট PR খোলা ও মার্জ হয় (আপনার অনুমোদনে, অথবা বট হলে L3-তে নিজেই)",
+  "the error rate is measured again: verified and closed": "এরর হার আবার মাপা হয়: যাচাই করে বন্ধ",
+  "Lab incident": "ল্যাব ইনসিডেন্ট", "No lab incident yet. Run the break command and watch this card.": "এখনো কোনো ল্যাব ইনসিডেন্ট নেই। break কমান্ড চালান আর এই কার্ড দেখুন।",
+  "Cause found on live data": "লাইভ ডেটায় পাওয়া কারণ", "commit": "কমিট", "by": "করেছেন", "not attributed": "কারণ নির্ধারিত হয়নি",
+  "Plan": "পরিকল্পনা", "merged": "মার্জ হয়েছে", "Verified on live traffic": "লাইভ ট্রাফিকে যাচাই", "on": "—",
+  "Approve: open & merge the revert PR": "অনুমোদন: রিভার্ট PR খুলুন ও মার্জ করুন",
+  "What the agent did (live data)": "এজেন্ট যা করেছে (লাইভ ডেটা)", "Earlier lab incidents": "আগের ল্যাব ইনসিডেন্ট",
   // ---- shell / navigation ----
   "Operate": "পরিচালনা", "AI": "এআই", "Platform": "প্ল্যাটফর্ম", "Console": "কনসোল",
   "Dashboard": "ড্যাশবোর্ড", "Incidents": "ইনসিডেন্ট", "Demo Simulator": "ডেমো সিমুলেটর", "Log Analyzer": "লগ বিশ্লেষক",

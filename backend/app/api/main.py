@@ -443,6 +443,23 @@ def agent_autonomy(body: dict[str, Any] = Body(default={}, openapi_examples=D.AU
     return {"level": lvl, "before": before}
 
 
+def _agent_scenario_ok(scenario: str) -> bool:
+    """A-H, Q, R, or a live-lab scenario LAB-n that the detector built from real data."""
+    if scenario in AGENT_SCENARIOS:
+        return True
+    from app.adapters.fixtures import LAB_DIR
+    return scenario.startswith("LAB-") and scenario[4:].isdigit() and (LAB_DIR / f"scenario-{scenario}.compact.json").exists()
+
+
+# ---- live mesh lab (docker-compose.lab.yml) ----
+@app.get("/lab/status")
+def lab_status(user: dict = Depends(require("read"))):
+    """The live lab: Envoy 5xx rate and traffic (last 15 min), GitOps sync state, the config repo,
+    and the open lab incident. `running: false` when the lab containers are not up."""
+    from app import lab
+    return lab.status(svc)
+
+
 def _agent_actions_last_hour() -> int:
     """R16 BUDGET: executed agent actions in the last hour, platform-wide (shared store)."""
     cutoff = time.time() - 3600
@@ -495,7 +512,7 @@ def _attach_to_incident(traj: dict[str, Any]) -> None:
 def agent_run(scenario: AgentScenario, pace_ms: PaceQ = 0, planner: PlannerQ = "rules",
               user: dict = Depends(require("read"))):
     """Run the agent and wait for the whole trajectory. `planner=llm` lets the model choose the tools."""
-    if scenario not in AGENT_SCENARIOS:
+    if not _agent_scenario_ok(scenario):
         raise NotFound("scenario", scenario)
     from app.adapters.planner import make_planner
     pl, note = make_planner(planner)
@@ -517,7 +534,7 @@ def agent_run_live(body: dict[str, Any] = Body(default={}, openapi_examples=D.LI
     import secrets
     import threading
     scenario = str(body.get("scenario", "A")).upper()
-    if scenario not in AGENT_SCENARIOS:
+    if not _agent_scenario_ok(scenario):
         raise NotFound("scenario", scenario)
     choice = str(body.get("planner", "auto")).lower()
     if choice not in ("auto", "llm", "rules"):
@@ -1113,7 +1130,7 @@ def ui():
 
 # ---- group the endpoints in /docs ----
 _TAG_RULES = [("/auth", "auth"), ("/healthz", "health"), ("/readyz", "health"), ("/metrics", "health"),
-              ("/agent", "agent"), ("/collect", "collect"), ("/logs", "logs"), ("/chat", "chat"),
+              ("/agent", "agent"), ("/lab", "agent"), ("/collect", "collect"), ("/logs", "logs"), ("/chat", "chat"),
               ("/learn", "learning"), ("/incidents/{iid}/feedback", "learning"),
               ("/incidents", "incidents"), ("/ingest", "incidents"), ("/history", "incidents"),
               ("/scenarios", "incidents"), ("/services", "incidents"), ("/slo", "incidents"),

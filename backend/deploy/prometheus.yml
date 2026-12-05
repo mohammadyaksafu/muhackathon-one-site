@@ -6,3 +6,6 @@ scrape_configs:
     static_configs: [{ targets: ["otel-collector:8889"] }]
   - job_name: cha-bagan-api           # the platform's own /metrics, both instances (R13)
     static_configs: [{ targets: ["api-1:8080", "api-2:8080"] }]
+  - job_name: mesh-lab-envoy          # the live lab's Envoy sidecar (docker-compose.lab.yml); down when the lab is off
+    metrics_path: /stats/prometheus
+    static_configs: [{ targets: ["envoy:9901"] }]

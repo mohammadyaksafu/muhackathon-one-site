@@ -387,7 +387,10 @@ class BoundedAgent:
                 f"Operator autonomy level: {self.autonomy} ({desc}). "
                 f"Budgets: {self.max_steps} steps, {self.max_tool_calls} tool calls, {self.max_tokens} tokens, "
                 f"the same call at most {self.max_identical_plans} times. "
-                "Investigate, attribute the cause from evidence, propose a safe plan and hand over.")
+                + ("This is LIVE data from a real Envoy sidecar and a real GitHub config repo (no tracing in this "
+                   "lab, so get_trace returns no spans). An executed rollback becomes a real revert pull request. "
+                   if scenario_id.startswith("LAB-") else "")
+                + "Investigate, attribute the cause from evidence, propose a safe plan and hand over.")
 
     # ---- the typed tools, as the loop runs them ----
     def _exec(self, traj: Trajectory, ws: "_Workspace", d: Decision) -> str:
@@ -556,6 +559,10 @@ class BoundedAgent:
                 ws.finished = True
                 traj.disposition = "executed_L3"
                 traj.stopped_reason = "safety chain allowed auto and the operator set L3: executed within guardrails"
+                if ws.sid.startswith("LAB-"):
+                    traj.stopped_reason = ("safety chain allowed auto and the operator set L3: the platform opens and "
+                                           "merges a real revert PR through the outbox")
+                    return f"EXECUTED {act} on {tgt} at L3: handed to the outbox -> real GitHub revert PR"
                 return f"EXECUTED {act} on {tgt} at L3 [SIMULATED]"
             return self._tool(traj, t, args, run, pre=pre, d=d)
 

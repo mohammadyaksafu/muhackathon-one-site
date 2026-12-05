@@ -15,6 +15,9 @@ ADAPTERS = ("simulated", "git_pr")
 
 
 def get_remediator(name: str) -> RemediationPort:
+    if name == "github_lab":   # live lab only: chosen per incident, not from the console switch
+        from .github_lab import GitHubLabRemediator
+        return GitHubLabRemediator()
     if name == "git_pr":
         from .git_pr import GitPRRemediator
         return GitPRRemediator()

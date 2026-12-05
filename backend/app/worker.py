@@ -60,8 +60,19 @@ class Worker:
     def loop(self) -> None:
         poll = float(self.cfg["poll_seconds"])
         print(f"[worker] {self.id} draining the outbox (poll {poll}s, lease {self.cfg['lease_seconds']}s)", flush=True)
+        lab_on = os.environ.get("MESH_LAB_DETECT") == "1"
+        lab_next = 0.0
         while not _stop:
             self.heartbeat()
+            if lab_on and time.time() >= lab_next:   # live mesh lab: detect / verify on real Envoy data
+                from app import lab
+                lab_next = time.time() + lab.INTERVAL
+                try:
+                    r = lab.tick(self.svc)
+                    if r.get("lab") not in ("healthy", "off", "warming up", "incident open"):
+                        print(f"[worker] lab: {r}", flush=True)
+                except Exception as e:
+                    print(f"[worker] lab tick error: {type(e).__name__}: {e}", flush=True)
             try:
                 while self.run_once() and not _stop:
                     self.heartbeat()

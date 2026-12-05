@@ -186,6 +186,24 @@ Swagger UI is served at **`/api/docs`** through the console (`http://localhost:4
 
 Suggested 60-second walk-through: Authorize as admin → `POST /reset` → `POST /ingest/A` → `GET /incidents/INC-A` → approve → execute → `POST /incidents/INC-A/verification` → close. Every one of these examples is exercised by an automated pass over the API (all return the documented status). Behind a reverse proxy the docs follow `X-Forwarded-Prefix`, so the schema's server URL and the Authorize token URL stay correct.
 
+### Live mesh lab: a real failure from a real Git commit
+
+`docker-compose.lab.yml` adds a small real mesh next to the platform: an **Envoy** sidecar in front of a
+`ledger` service, a load generator (~120 req/s as payments-api), and a **GitOps sync** that applies a
+DestinationRule from a GitHub repo (`mesh-lab/config-repo` is its template) to Envoy every 10 s.
+
+```bash
+# mesh-lab/.env (git-ignored): MESH_LAB_REPO=owner/cha-bagan-mesh-lab  MESH_LAB_TOKEN=<fine-grained token>
+docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d --build
+```
+
+Then, in a clone of the config repo, `./scripts/break.sh` lowers `maxConnections` 200 → 20 and pushes.
+About 45% of calls fail with `503 UO`; the worker's detector (`app/lab.py`) sees the budget burn, builds
+scenario `LAB-n` from the Envoy counters, the access log, the sync log and the repo history, and runs the
+normal pipeline plus the bounded agent on it. A human change waits for **Approve** (30-min hold); a
+`--bot` change at autonomy **L3** is reverted by the agent alone. The fix is a real field-level revert PR,
+merged (`app/adapters/remediation/github_lab.py`); recovery is verified on fresh traffic. Console → **Live Lab**.
+
 ## 8. Demo roles
 
 Seeded demo accounts (role switching is sufficient per the statement; production auth is out of scope):

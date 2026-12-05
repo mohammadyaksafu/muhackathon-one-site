@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { api } from "./api";
 import type { Incident } from "./types";
 
-export type View = "dashboard" | "incidents" | "simulator" | "logs" | "agent" | "collect" | "analysis" | "platform";
+export type View = "dashboard" | "incidents" | "simulator" | "logs" | "agent" | "lab" | "collect" | "analysis" | "platform";
 export const LOG_CTX = "__log__";
 export const ADV_CTX = "__adv__:"; // + scenario id, e.g. "__adv__:I"
 export interface ScenarioInfo { id: string; title: string; part: "I" | "II" }

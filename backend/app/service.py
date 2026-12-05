@@ -359,7 +359,11 @@ class IncidentService:
                 self._event(iid, "action_refused", actor=worker_id, note=f"outbox {key}: state changed to {inc['status']}; not applied")
                 return
             action = payload.get("action") or inc["plan"]["actions"][0]
-            remediator = self.adapters.remediator()
+            if inc.get("lab"):   # live lab incident: the fix is a real PR on the lab's config repo
+                from app.adapters.remediation import get_remediator
+                remediator = get_remediator("github_lab")
+            else:
+                remediator = self.adapters.remediator()
             fault = inc.get("injected_fault")
             try:
                 with telemetry.span("remediate.apply", kind="tool", adapter=remediator.name, action=action.get("action")):
@@ -464,7 +468,10 @@ class IncidentService:
             raise Conflict("invalid transition", f"incident is {inc['status']}, not VERIFYING")
         recovered = bool(inc.get("simulated_recovered"))
         rem = inc.get("remediation") or {}
-        method = ("cause: re-read the field on main after the merge (local Git mirror); "
+        lv = (inc.get("lab") or {}).get("verification")
+        method = (f"live: re-measured the Envoy sidecar 5xx rate on {lv['requests']} fresh requests over "
+                  f"{lv['seconds']} s after the revert synced: {lv['rate']:.2%} vs page threshold {lv['threshold']:.2%}; "
+                  f"pool overflow +{lv['overflow']}" + ("" if lv["synced"] else " (the revert never reached the sidecar)")) if lv else             ("cause: re-read the field on main after the merge (local Git mirror); "
                   "symptom: re-observe indicator [SIMULATED]") if rem.get("adapter") == "git_pr" \
             else "re-observe indicator after remediation [SIMULATED]"
         inc["recovery"] = {
@@ -473,7 +480,7 @@ class IncidentService:
             "indicator_recovered": recovered,
         }
         if recovered:
-            self._event(iid, "recovery_verified", note="indicator returned to target (simulated)")
+            self._event(iid, "recovery_verified", note=method if lv else "indicator returned to target (simulated)")
         else:
             inc["failed_recoveries"] = int(inc.get("failed_recoveries") or 0) + 1
             limit = int(self.safety.get("max_failed_recoveries", 2))

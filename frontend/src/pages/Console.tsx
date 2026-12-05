@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity, Bot, ChevronsLeft, ChevronsRight, FlaskConical, LayoutDashboard, LogOut, MessageSquareText,
-  BookOpen, FileSearch, PlayCircle, Radio, ServerCog, ShieldAlert, Siren, Sparkles,
+  BookOpen, FileSearch, FlaskRound, PlayCircle, Radio, ServerCog, ShieldAlert, Siren, Sparkles,
 } from "lucide-react";
 import { useAuth } from "../auth";
 import { AppProvider, useApp, type View } from "../store";
@@ -14,6 +14,7 @@ import Dashboard from "./Dashboard";
 import Incidents from "./Incidents";
 import Simulator from "./Simulator";
 import Agent from "./Agent";
+import Lab from "./Lab";
 import Collect from "./Collect";
 import Analysis from "./Analysis";
 import LogAnalyzer from "./LogAnalyzer";
@@ -25,6 +26,7 @@ const NAV: { id: View; label: string; icon: JSX.Element; group: string; desc: st
   { id: "simulator", label: "Demo Simulator", icon: <PlayCircle size={18} />, group: "Operate", desc: "Watch the whole workflow play out" },
   { id: "logs", label: "Log Analyzer", icon: <FileSearch size={18} />, group: "Operate", desc: "Upload real logs · find the problem · check the goal" },
   { id: "agent", label: "Bounded Agent", icon: <Bot size={18} />, group: "AI", desc: "R15/R16 · tools under guardrails" },
+  { id: "lab", label: "Live Lab", icon: <FlaskRound size={18} />, group: "AI", desc: "Break a real mesh from Git · the agent fixes it" },
   { id: "analysis", label: "Analysis", icon: <FlaskConical size={18} />, group: "AI", desc: "R8–R14 · advanced scenarios I–Q" },
   { id: "collect", label: "Collect", icon: <Radio size={18} />, group: "Platform", desc: "R7 · OpenTelemetry Collector" },
   { id: "platform", label: "Platform", icon: <ServerCog size={18} />, group: "Platform", desc: "R17 worker & outbox · live adapters · R13 own traces · Git mirror" },
@@ -149,6 +151,7 @@ function ShellInner() {
               {view === "simulator" && <Simulator />}
               {view === "platform" && <Platform />}
               {view === "agent" && <Agent />}
+              {view === "lab" && <Lab />}
               {view === "collect" && <Collect />}
               {view === "analysis" && <Analysis />}
               {view === "logs" && <LogAnalyzer />}

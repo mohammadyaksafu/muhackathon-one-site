@@ -14,6 +14,9 @@ from typing import Any
 from app.core.models import ConfigRevision, RequestObs
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
+# Live-lab scenarios (LAB-n) are built from real telemetry by app/lab.py and saved next to the store.
+import os as _os
+LAB_DIR = Path(_os.environ.get("CHA_LAB_DIR") or Path(_os.environ.get("CHA_DB") or FIXTURES_DIR.parent / "data" / "x").parent / "lab")
 
 
 class Scenario:
@@ -67,6 +70,8 @@ class Scenario:
 
 def load_scenario(sid: str, corrected: bool = False) -> Scenario:
     folder = FIXTURES_DIR / "corrected" if corrected else FIXTURES_DIR
+    if sid.startswith("LAB-") and sid[4:].isdigit():
+        folder = LAB_DIR
     path = folder / f"scenario-{sid}.compact.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
     return Scenario(raw)

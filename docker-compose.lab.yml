@@ -1,0 +1,87 @@
+# Live mesh lab: a real failure from a real Git change, detected and fixed by the platform.
+#
+#   GitHub repo (DestinationRule)  --GitOps sync every 10 s-->  Envoy sidecar (connection pool)
+#   loadgen (payments-api calls) --> Envoy --> ledger (200 ms per request)
+#   Envoy admin stats + access log  --> platform worker: detect -> incident -> agent -> revert PR -> verify
+#
+# Start with:  docker compose -f docker-compose.yml [-f docker-compose.vps.yml] -f docker-compose.lab.yml up -d
+# Secrets: mesh-lab/.env (git-ignored) with MESH_LAB_REPO=owner/name and MESH_LAB_TOKEN=<fine-grained token>.
+
+x-lab-env: &lab-env
+  env_file:
+    - path: ./mesh-lab/.env
+      required: false
+
+x-lab-api: &lab-api
+  env_file:
+    - path: ./backend/.env
+      required: false
+    - path: ./mesh-lab/.env
+      required: false
+  volumes:
+    - appdata:/app/data
+    - lab-logs:/lab/logs:ro
+    - lab-state:/lab/state:ro
+
+services:
+  ledger:
+    build: ./mesh-lab
+    container_name: lab-ledger
+    command: ["python", "ledger.py"]
+    restart: unless-stopped
+    environment: [LATENCY_MS=200]
+    mem_limit: 64m
+
+  gitops:
+    build: ./mesh-lab
+    container_name: lab-gitops
+    command: ["python", "gitops.py"]
+    restart: unless-stopped
+    <<: *lab-env
+    volumes:
+      - lab-dyn:/etc/envoy/dyn
+      - lab-state:/lab/state
+      - lab-logs:/var/log/envoy
+    mem_limit: 64m
+
+  envoy:
+    image: envoyproxy/envoy:v1.31-latest
+    container_name: lab-envoy
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f /etc/envoy/dyn/cds.yaml ]; do sleep 1; done; exec envoy -c /etc/envoy/envoy.yaml --log-level warn"]
+    volumes:
+      - ./mesh-lab/envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - lab-dyn:/etc/envoy/dyn:ro
+      - lab-logs:/var/log/envoy
+    depends_on: [gitops, ledger]
+    mem_limit: 128m
+
+  loadgen:
+    build: ./mesh-lab
+    container_name: lab-loadgen
+    command: ["python", "loadgen.py"]
+    restart: unless-stopped
+    environment: [WORKERS=60, PAUSE_MS=300]
+    depends_on: [envoy]
+    mem_limit: 64m
+
+  # the platform reads the lab: Envoy admin over the network, the access log and sync state from volumes
+  api-1:
+    <<: *lab-api
+  api-2:
+    <<: *lab-api
+  worker:
+    <<: *lab-api
+    environment:
+      - INSTANCE=worker
+      - CHA_WORKER=external
+      - CHA_COLLECTOR_URL=http://otel-collector:4318
+      - CHA_PROM_URL=http://prometheus:9090
+      - CHA_LOKI_URL=http://loki:3100
+      - CHA_TEMPO_URL=http://tempo:3200
+      - MESH_LAB_DETECT=1
+
+volumes:
+  lab-dyn:
+  lab-logs:
+  lab-state:
