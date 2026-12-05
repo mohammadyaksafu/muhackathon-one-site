@@ -93,8 +93,10 @@ def lab_status(user: dict = Depends(require("read"))):
 
 
 @router.post("/lab/pool")
-def lab_pool(body: dict[str, Any] = Body(default={}, examples=[{"value": 20, "bot": False}, {"value": 10, "bot": True},
-                                                               {"value": 200, "bot": False}]),
+def lab_pool(body: dict[str, Any] = Body(default={}, openapi_examples={
+    "human": {"summary": "break it as you (20): waits for your approval", "value": {"value": 20, "bot": False}},
+    "bot": {"summary": "break it as ci-bot-chaos (10): at L3 the agent fixes it alone", "value": {"value": 10, "bot": True}},
+    "restore": {"summary": "restore 200 by hand", "value": {"value": 200, "bot": False}}}),
              user: dict = Depends(require("execute"))):
     """Change `maxConnections` in the lab repo from the console (a real commit to main, as
     scripts/break.sh does). `bot: true` commits as ci-bot-chaos. Values: 10, 20, 30, 50, 100, 200."""
