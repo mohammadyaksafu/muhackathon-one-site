@@ -11,24 +11,20 @@ from typing import Any
 
 import time
 
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
+from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from app.adapters.fixtures import FIXTURES_DIR, load_scenario
-from app.agent import BoundedAgent
-from app.auth import authenticate, can, issue_token, verify_token
+from app.auth import authenticate, issue_token
 from app.collect import CollectStage
-from app.config import exclusion_cfg, load_agent, load_slo, page_threshold, service_objective
-from app.service import Conflict, IncidentService, NotFound
+from app.service import Conflict, NotFound
 from app.core.lifecycle import InvalidTransition
 from app import telemetry
 from app import worker as _worker
 from app.api import openapi_docs as D
-from app.api.openapi_docs import (AdapterPort, ObjectiveQ, AdvScenario, AgentScenario, CollectScenario, EntityId, Fault,
-                                  IncidentId, LimitQ, PaceQ, PlannerQ, PartIScenario, SagaScenario, SampleName,
-                                  ServiceQ, SeverityQ, StatusQ, TrajectoryId)
+from app.api.openapi_docs import (AdapterPort, ObjectiveQ, AdvScenario, CollectScenario, EntityId, Fault,
+                                  IncidentId, LimitQ, PartIScenario, SagaScenario, ServiceQ, SeverityQ, StatusQ)
 
 app = FastAPI(title="CHA-BAGAN OPS AI", version="0.1.0", description=D.DESCRIPTION, openapi_tags=D.TAGS,
               docs_url=None, redoc_url=None, openapi_url=None)  # served prefix-aware by D.install
@@ -39,13 +35,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-svc = IncidentService()
-from app import analysis as _an_slo
-_an_slo.set_slo_provider(lambda: svc.slo)   # R1: Part II reads the live objective too
+from app.api.deps import ADVANCED, SCENARIOS, _adv, _error, current_user, require, svc  # noqa: E402
 telemetry.init(svc.store)
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
 
-SCENARIOS = list("ABCDEFGH")
 
 
 # ---- R13: every request is measured; writes and analysis calls are traced ----
@@ -72,40 +65,6 @@ async def _observe_requests(request: Request, call_next):
     telemetry.observe("cha_http_request_duration_seconds", time.perf_counter() - t0, route=route)
     resp.headers["X-Instance"] = telemetry.SERVICE
     return resp
-
-
-# ---- auth dependencies ----
-# Both schemes read the same "Authorization: Bearer <token>" header; two are declared so the
-# Swagger "Authorize" dialog offers username/password login as well as pasting a token.
-_oauth2 = OAuth2PasswordBearer(tokenUrl="auth/token", scheme_name="OAuth2Password", auto_error=False,
-                               description="Demo login: admin / admin123, sre / sre123, viewer / viewer123")
-_bearer = HTTPBearer(scheme_name="BearerToken", auto_error=False,
-                     description="Paste the `token` returned by POST /auth/login")
-
-
-def current_user(token: str | None = Depends(_oauth2),
-                 creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
-    token = token or (creds.credentials if creds else None)
-    if not token:
-        raise HTTPException(status_code=401, detail="authentication required")
-    payload = verify_token(token.strip())
-    if not payload:
-        raise HTTPException(status_code=401, detail="invalid or expired token")
-    return payload
-
-
-def require(permission: str):
-    def dep(user: dict = Depends(current_user)) -> dict:
-        if not can(user.get("role", ""), permission):
-            raise HTTPException(status_code=403,
-                                detail=f"role '{user.get('role')}' lacks permission '{permission}'")
-        return user
-    return dep
-
-
-# ---- error mapping (Section 12) ----
-def _error(code: str, status: int, message: str, detail: str = "") -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": code, "message": message, "detail": detail})
 
 
 @app.exception_handler(NotFound)
@@ -387,273 +346,7 @@ def history(entity_id: EntityId, user: dict = Depends(require("read"))):
     return svc.history(entity_id)
 
 
-# ---- R15/R16: bounded agent ----
-def _agent_cfg() -> dict:
-    cfg = dict(load_agent())
-    slo = svc.slo
-    cfg["_slo"] = {
-        "objective": service_objective(slo),
-        "exclusions": exclusion_cfg(slo),
-        "page_threshold": page_threshold(slo),
-        "human_change_hold_minutes": slo.get("safety", {}).get("human_change_hold_minutes", 30),
-    }
-    return cfg
-
-
-def _autonomy_level() -> str:
-    lvl = (svc.store.get_kv("agent_autonomy") or {}).get("level")
-    return lvl or (load_agent().get("autonomy", {}) or {}).get("default", "L1")
-
-
-@app.get("/agent/config")
-def agent_config(user: dict = Depends(require("read"))):
-    cfg = load_agent()
-    return {
-        "autonomy": {**cfg.get("autonomy", {}), "level": _autonomy_level(),
-                     "set_by": (svc.store.get_kv("agent_autonomy") or {}).get("by")},
-        "budgets": cfg.get("budgets", {}),
-        "tools": cfg.get("tools", {}),
-        "kill_switch": bool((svc.store.get_kv("agent_kill") or {}).get("on")),
-    }
-
-
-@app.post("/agent/kill")
-def agent_kill(body: dict[str, Any] = Body(default={}, openapi_examples=D.KILL), user: dict = Depends(require("execute"))):
-    on = bool(body.get("on", True))
-    svc.store.set_kv("agent_kill", {"on": on, "by": user.get("sub")})
-    return {"kill_switch": on}
-
-
-AGENT_SCENARIOS = SCENARIOS + ["Q", "R"]  # Q: prompt injection, R: faulty model (R16 demos)
-
-
-@app.get("/agent/scenarios")
-def agent_scenarios(user: dict = Depends(require("read"))):
-    return AGENT_SCENARIOS
-
-
-@app.put("/agent/autonomy")
-def agent_autonomy(body: dict[str, Any] = Body(default={}, openapi_examples=D.AUTONOMY), user: dict = Depends(require("approve"))):
-    """The operator changes the agent's autonomy level (the model never can)."""
-    from app.agent import LEVELS
-    lvl = str(body.get("level", ""))
-    if lvl not in LEVELS:
-        return _error("INVALID", 422, "level must be L0-L3", f"got {lvl!r}")
-    before = _autonomy_level()
-    svc.store.set_kv("agent_autonomy", {"level": lvl, "by": user.get("sub")})
-    svc.store.add_event("platform", "autonomy_changed", actor=user.get("sub"), note=f"agent autonomy {before} -> {lvl}")
-    return {"level": lvl, "before": before}
-
-
-def _agent_scenario_ok(scenario: str) -> bool:
-    """A-H, Q, R, or a live-lab scenario LAB-n that the detector built from real data."""
-    if scenario in AGENT_SCENARIOS:
-        return True
-    from app.adapters.fixtures import LAB_DIR
-    return scenario.startswith("LAB-") and scenario[4:].isdigit() and (LAB_DIR / f"scenario-{scenario}.compact.json").exists()
-
-
-# ---- live mesh lab (docker-compose.lab.yml) ----
-@app.get("/lab/status")
-def lab_status(user: dict = Depends(require("read"))):
-    """The live lab: Envoy 5xx rate and traffic (last 15 min), GitOps sync state, the config repo,
-    and the open lab incident. `running: false` when the lab containers are not up."""
-    from app import lab
-    return lab.status(svc)
-
-
-def _agent_actions_last_hour() -> int:
-    """R16 BUDGET: executed agent actions in the last hour, platform-wide (shared store)."""
-    cutoff = time.time() - 3600
-    return sum(1 for t in (svc.store.get_kv("agent_actions") or {}).get("at", []) if t >= cutoff)
-
-
-def _record_agent_action(key: str) -> None:
-    cutoff = time.time() - 3600
-    st = svc.store.get_kv("agent_actions") or {}
-    svc.store.set_kv("agent_actions", {"at": [t for t in st.get("at", []) if t >= cutoff] + [time.time()]})
-    svc.store.add_event("platform", "agent_action_executed", actor="agent", note=f"L3 action {key}")
-
-
-def _killed() -> bool:
-    return bool((svc.store.get_kv("agent_kill") or {}).get("on"))
-
-
-def _new_agent(scenario: str, user: dict, planner: Any = None, pace: float = 0.0, on_progress=None) -> BoundedAgent:
-    lvl = _autonomy_level()
-    if lvl == "L3" and not can(user.get("role", ""), "execute"):
-        lvl = "L2"  # a read-only user can watch the agent, never let it act
-    owned = (svc.get(f"INC-{scenario}") or {}).get("autonomy_override") == "L0"   # a human took this incident over
-    return BoundedAgent(_agent_cfg(), kill_switch=_killed() or owned, autonomy=lvl,
-                        kill_check=_killed,  # checked before EVERY tool call: stops a running agent
-                        on_step=(lambda _st: time.sleep(pace)) if pace else None,
-                        actions_last_hour=_agent_actions_last_hour, on_action=_record_agent_action,
-                        planner=planner, on_progress=on_progress)
-
-
-def _attach_to_incident(traj: dict[str, Any]) -> None:
-    """The agent never writes incident state: its finished proposal is recorded next to the
-    incident (history event + note) and a human acts on it through the normal approval path."""
-    iid = f"INC-{traj.get('scenario')}"
-    inc = svc.get(iid)
-    if not inc or traj.get("status") != "done":
-        return
-    p = traj.get("proposal") or {}
-    note = {"trajectory": traj.get("id"), "planner": traj.get("planner"), "model": traj.get("model"),
-            "disposition": traj.get("disposition"), "action": p.get("action"), "severity": p.get("severity"),
-            "reason": traj.get("stopped_reason"), "steps": len(traj.get("steps") or []),
-            "refused": sum(1 for s in traj.get("steps") or [] if s.get("status") == "refused"),
-            "incident_status": inc.get("status"), "at": traj.get("finished_at")}
-    svc.store.set_kv(f"agent_proposal:{iid}", note)
-    svc.store.add_event(iid, "agent_proposal", actor="agent",
-                        note=f"{traj.get('id')} ({traj.get('planner')}): {p.get('action') or 'no action'} -> {traj.get('disposition')}")
-    traj["incident"] = iid
-
-
-@app.post("/agent/run/{scenario}")
-def agent_run(scenario: AgentScenario, pace_ms: PaceQ = 0, planner: PlannerQ = "rules",
-              user: dict = Depends(require("read"))):
-    """Run the agent and wait for the whole trajectory. `planner=llm` lets the model choose the tools."""
-    if not _agent_scenario_ok(scenario):
-        raise NotFound("scenario", scenario)
-    from app.adapters.planner import make_planner
-    pl, note = make_planner(planner)
-    agent = _new_agent(scenario, user, pl, max(0, min(int(pace_ms), 1500)) / 1000)
-    traj = agent.run(scenario).to_dict()
-    if note and not traj.get("planner_fallback") and planner != "rules":
-        traj["planner_fallback"] = note
-    _attach_to_incident(traj)
-    svc.store.put_trajectory(traj["id"], traj)
-    return traj
-
-
-@app.post("/agent/runs", status_code=202)
-def agent_run_live(body: dict[str, Any] = Body(default={}, openapi_examples=D.LIVE_RUN),
-                   user: dict = Depends(require("read"))):
-    """Start a LIVE run in the background and return its id at once. Follow it step by step with
-    GET /agent/runs/{id}/stream (Server-Sent Events) or by polling GET /agent/trajectories/{id}.
-    Every step is written to the shared store as it happens, so either API instance can stream it."""
-    import secrets
-    import threading
-    scenario = str(body.get("scenario", "A")).upper()
-    if not _agent_scenario_ok(scenario):
-        raise NotFound("scenario", scenario)
-    choice = str(body.get("planner", "auto")).lower()
-    if choice not in ("auto", "llm", "rules"):
-        return _error("INVALID", 422, "planner must be auto, llm or rules", f"got {choice!r}")
-    pace = max(0, min(int(body.get("pace_ms", 600) or 0), 2500)) / 1000
-    from app.adapters.planner import make_planner
-    pl, note = make_planner(choice)
-    tid = f"TRJ-{scenario}-{secrets.token_hex(4)}"
-
-    def save(t) -> None:
-        d = t.to_dict()
-        d["updated"] = time.time()
-        if note and not d.get("planner_fallback"):
-            d["planner_fallback"] = note
-        d["started_by"] = user.get("sub")
-        if d.get("status") == "done":
-            _attach_to_incident(d)
-        svc.store.put_trajectory(tid, d)
-
-    agent = _new_agent(scenario, user, pl, pace, on_progress=save)
-
-    def work() -> None:
-        try:
-            agent.run(scenario, tid=tid)
-        except Exception as e:   # never leave a run "running" forever
-            t = svc.store.get_trajectory(tid) or {"id": tid, "scenario": scenario, "steps": []}
-            t.update(status="done", disposition="escalated", stopped_reason=f"agent crashed: {e}")
-            svc.store.put_trajectory(tid, t)
-
-    threading.Thread(target=work, name=f"agent-{tid}", daemon=True).start()
-    return {"id": tid, "status": "running", "scenario": scenario,
-            "planner": getattr(pl, "name", "rules"), "model": getattr(pl, "model", None), "note": note,
-            "stream": f"/agent/runs/{tid}/stream"}
-
-
-def _live(t: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A run whose worker died (instance restart) is shown as interrupted, not running forever."""
-    if t and t.get("status") == "running" and time.time() - float(t.get("updated") or 0) > 120:
-        t = {**t, "status": "done", "disposition": "interrupted",
-             "stopped_reason": "the API instance running this agent stopped; nothing was executed after the last step"}
-    return t
-
-
-@app.get("/agent/runs/{tid}/stream")
-def agent_run_stream(tid: TrajectoryId, user: dict = Depends(require("read"))):
-    """Server-Sent Events: `step` for every new step, `state` for counters, `done` with the final
-    trajectory. Reads the shared store, so it works whichever API instance the LB picks."""
-    import json as _json
-    from fastapi.responses import StreamingResponse
-    tid = _tid(tid)
-    if svc.store.get_trajectory(tid) is None:
-        raise NotFound("trajectory", tid)
-
-    def events():
-        sent, t0, last_ping = 0, time.time(), time.time()
-        while time.time() - t0 < 420:
-            t = _live(svc.store.get_trajectory(tid)) or {}
-            steps = t.get("steps") or []
-            for st in steps[sent:]:
-                yield f"event: step\ndata: {_json.dumps(st, default=str)}\n\n"
-            if len(steps) > sent:
-                sent = len(steps)
-                yield ("event: state\ndata: " + _json.dumps({k: t.get(k) for k in (
-                    "tool_calls", "tokens", "llm_tokens", "planner", "planner_fallback", "disposition", "status",
-                    "injection_flagged", "autonomy")}, default=str) + "\n\n")
-            if t.get("status") == "done":
-                yield f"event: done\ndata: {_json.dumps(t, default=str)}\n\n"
-                return
-            if time.time() - last_ping > 10:
-                last_ping = time.time()
-                yield ": ping\n\n"
-            time.sleep(0.25)
-        yield "event: timeout\ndata: {}\n\n"
-
-    return StreamingResponse(events(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
-@app.get("/incidents/{iid}/agent")
-def incident_agent(iid: IncidentId, user: dict = Depends(require("read"))):
-    """The agent's latest proposal for this incident (if it has run on it)."""
-    if svc.get(iid) is None:
-        raise NotFound("incident", iid)
-    return svc.store.get_kv(f"agent_proposal:{iid}") or {}
-
-
-@app.get("/agent/trajectories")
-def agent_trajectories(user: dict = Depends(require("read"))):
-    return svc.store.list_trajectories()
-
-
-def _tid(tid: str) -> str:
-    """`latest` resolves to the most recent trajectory, so the docs example always works."""
-    if tid == "latest":
-        rows = svc.store.list_trajectories(1)
-        return rows[0]["id"] if rows else tid
-    return tid
-
-
-@app.get("/agent/trajectories/{tid}")
-def agent_trajectory(tid: TrajectoryId, user: dict = Depends(require("read"))):
-    t = _live(svc.store.get_trajectory(_tid(tid)))
-    if t is None:
-        raise NotFound("trajectory", tid)
-    return t
-
-
-@app.post("/agent/trajectories/{tid}/replay")
-def agent_replay(tid: TrajectoryId, user: dict = Depends(require("read"))):
-    from app.agent import replay
-    t = svc.store.get_trajectory(_tid(tid))
-    if t is None:
-        raise NotFound("trajectory", tid)
-    out = replay(t, _agent_cfg())
-    svc.store.put_trajectory(out["replay"]["id"], out["replay"])
-    return out
-
+# R15/R16 agent + live lab: app/api/routes/agent.py
 
 # ---- R7: Collect (through the real OTel Collector) ----
 _collect = CollectStage(svc.store)
@@ -698,21 +391,9 @@ from app import analysis as _an
 from app.adapters.fixtures import load_scenario as _load
 from app.core.attribution import attribute as _attr
 
-ADVANCED = list("IJKLMNOP") + ["Q"]
-
-
 @app.get("/analysis/scenarios")
 def analysis_scenarios(user: dict = Depends(require("read"))):
     return ADVANCED
-
-
-def _adv(fn, scenario: str):
-    if scenario not in ADVANCED:
-        raise NotFound("advanced-scenario", scenario)
-    try:
-        return fn(scenario)
-    except FileNotFoundError:
-        raise NotFound("advanced-scenario", scenario)
 
 
 @app.get("/observe/{scenario}")
@@ -954,172 +635,7 @@ def scenario_catalog(user: dict = Depends(require("read"))):
     return _CATALOG_CACHE
 
 
-# ---- Log Analyzer: upload real logs, find the problem, check the SLO goal ----
-from app import logs as _logs
-
-SAMPLES_DIR = FIXTURES_DIR / "samples"
-
-
-@app.get("/logs/samples")
-def log_samples(user: dict = Depends(require("read"))):
-    out = []
-    for p in sorted(SAMPLES_DIR.glob("*")):
-        if p.suffix in (".log", ".jsonl", ".json", ".txt"):
-            out.append({"name": p.name, "bytes": p.stat().st_size})
-    return out
-
-
-@app.get("/logs/samples/{name}")
-def log_sample(name: SampleName, user: dict = Depends(require("read"))):
-    p = (SAMPLES_DIR / name).resolve()
-    if p.parent != SAMPLES_DIR.resolve() or not p.is_file():
-        raise NotFound("sample", name)
-    return {"name": p.name, "content": p.read_text(encoding="utf-8")}
-
-
-@app.post("/logs/analyze")
-def logs_analyze(body: dict[str, Any] = Body(default={}, openapi_examples=D.LOGS), user: dict = Depends(require("read"))):
-    content = body.get("content")
-    if not isinstance(content, str) or not content.strip():
-        return _error("INVALID", 422, "content is required", "send {filename, content} with the log text")
-    if len(content.encode("utf-8", "ignore")) > _logs.MAX_BYTES:
-        return _error("TOO_LARGE", 413, "log too large", f"limit is {_logs.MAX_BYTES // (1024 * 1024)} MB; upload a time window around the incident")
-    slo = svc.slo
-    rep = _logs.analyze(content, filename=str(body.get("filename") or "upload.log")[:120],
-                        objective=float(body.get("objective") or service_objective(slo)),
-                        page_threshold=page_threshold(slo))
-    rep["interpretation"] = (_logs.llm_interpretation(rep, svc.reasoner) if body.get("use_llm", True)
-                             else rep["rules_interpretation"])
-    return rep
-
-
-# ---- "Ask CHA-BAGAN" incident explainer (read-only chatbot) ----
-from app import chat as _chat
-
-
-# ---- scores + decision trace (explainability) ----
-from app import scores as _scores
-
-
-def _incident_scores(iid: IncidentId) -> dict[str, Any]:
-    inc = svc.get(iid)
-    if inc is None:
-        raise NotFound("incident", iid)
-    return _scores.incident_scores(inc, load_scenario(inc["scenario"]), svc.list())
-
-
-@app.get("/ml/status")
-def ml_status(user: dict = Depends(require("read"))):
-    from app.ml import classifier, embed
-    return {"m1": embed.status(), "m2": classifier.status(),
-            "m3": {"model": "change-intent judge: LLM when configured, keyword rules otherwise",
-                   "adapter": getattr(svc.reasoner, "name", "rules")},
-            "policy": "ML proposes, rules verify, humans decide"}
-
-
-@app.get("/incidents/{iid}/scores")
-def incident_scores(iid: IncidentId, user: dict = Depends(require("read"))):
-    return _incident_scores(iid)
-
-
-@app.get("/analysis/scores/{scenario}")
-def analysis_scores(scenario: AdvScenario, user: dict = Depends(require("read"))):
-    return _adv(lambda s: _scores.advanced_scores(s, bias=svc.learner.attribution_bias), scenario)
-
-
-@app.post("/chat")
-def chat(body: dict[str, Any] = Body(default={}, openapi_examples=D.CHAT), user: dict = Depends(require("read"))):
-    question = str(body.get("message", "")).strip()
-    if not question:
-        return _error("INVALID", 422, "message is required", "send {message, incident_id?, history?}")
-    iid = body.get("incident_id")
-    adv = body.get("analysis_scenario")
-    if not iid and adv:
-        if adv not in ADVANCED:
-            raise NotFound("advanced-scenario", str(adv))
-        record = _scores.advanced_scores(adv, bias=svc.learner.attribution_bias)
-        record["context"] = f"advanced analysis of scenario {adv} (R8-R14)"
-        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
-        out["incident_id"] = None
-        return out
-    if not iid and isinstance(body.get("log_report"), dict):
-        record = _logs.chat_record(body["log_report"])
-        out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
-        out["incident_id"] = None
-        return out
-    if iid:
-        inc = svc.get(iid)
-        if inc is None:
-            raise NotFound("incident", iid)
-        inc = dict(inc)
-        inc["history"] = svc.history(iid)
-        record = _chat.incident_record(inc)
-        try:
-            sc = _incident_scores(iid)
-            record["scores"] = {"budget": {k: v for k, v in sc["budget"].items() if k != "formulas"},
-                                "formulas": sc["budget"]["formulas"],
-                                "correlation": {"top_factors": sc["correlation"]["factors"][:4],
-                                                "evidence_join_rate": sc["correlation"]["evidence_join_rate"],
-                                                "method": sc["correlation"]["method"]},
-                                "cosine": {"candidates": sc["cosine"]["candidates"][:4],
-                                           "similar_incidents": sc["cosine"]["similar_incidents"][:3],
-                                           "method": sc["cosine"]["method"]},
-                                "learning": inc.get("learning")}
-            record["decision_trace"] = sc["decision_trace"]
-            ai = inc.get("ai_at_work") or {}
-            record["ai_at_work"] = {"m3_change_intent": ai.get("m3"),
-                                    "m2_log_reading": {k: (ai.get("m2") or {}).get(k) for k in ("rule_mechanism", "agreement", "verdict")},
-                                    "policy": ai.get("policy")}
-        except Exception:
-            pass
-    else:
-        record = _chat.fleet_record(svc.list())
-    out = _chat.answer(question, record, body.get("history") or [], svc.reasoner, body.get("language"))
-    out["incident_id"] = iid
-    return out
-
-
-# ---- voice for the chat: a voice message in, the reply read aloud ----
-from app import speech as _speech
-
-
-@app.exception_handler(_speech.SpeechError)
-async def _speech_error(_req: Request, exc: _speech.SpeechError):
-    return _error(exc.code, exc.status, exc.message, exc.detail)
-
-
-@app.get("/chat/voice")
-def chat_voice(user: dict = Depends(require("read"))):
-    """Languages the chat can hear and read aloud, engine by engine.
-
-    `stt` and `tts` name the engine that serves a language; `null` means the
-    console falls back to the browser's own speech recognition or voices."""
-    return _speech.get_speech().status()
-
-
-@app.post("/chat/transcribe")
-def chat_transcribe(file: UploadFile = File(...), language: str = Form("auto"),
-                    user: dict = Depends(require("read"))):
-    """Turn a voice message into text for the chat box (webm, mp4, ogg or wav;
-    the audio is transcribed and dropped, never stored). `language` is a code
-    from GET /chat/voice or `auto`, when the engine detects it."""
-    audio = file.file.read(_speech.MAX_AUDIO_BYTES + 1)
-    out = _speech.get_speech().transcribe(audio, Path(file.filename or "").name[:120], language)
-    telemetry.inc("cha_speech_requests_total", kind="stt", engine=out["engine"])
-    return out
-
-
-@app.post("/chat/speak")
-def chat_speak(body: dict[str, Any] = Body(..., openapi_examples=D.SPEAK), user: dict = Depends(require("read"))):
-    """Read a reply aloud. Send `{text, language?, voice?, speed?}`; the answer is
-    WAV audio (`audio/wav`) with the language and engine in `X-Speech-*` headers."""
-    out = _speech.get_speech().synthesize(str(body.get("text", "")), body.get("language"),
-                                          body.get("voice"), body.get("speed", 1.0))
-    telemetry.inc("cha_speech_requests_total", kind="tts", engine=out["engine"])
-    return Response(content=out["audio"], media_type=out["content_type"],
-                    headers={"X-Speech-Language": out["language"], "X-Speech-Engine": out["engine"],
-                             "Cache-Control": "private, max-age=86400"})
-
+# Log Analyzer, chat + voice, scores: app/api/routes/assist.py
 
 # ---- operator UI ----
 @app.get("/", response_class=HTMLResponse)
@@ -1129,6 +645,12 @@ def ui():
         return index.read_text(encoding="utf-8")
     return "<h1>CHA-BAGAN OPS AI</h1><p>UI not found.</p>"
 
+
+# ---- route modules ----
+from app.api.routes import agent as _r_agent, assist as _r_assist  # noqa: E402
+app.include_router(_r_agent.router)
+app.include_router(_r_assist.router)
+app.add_exception_handler(_r_assist._speech.SpeechError, _r_assist._speech_error)
 
 # ---- group the endpoints in /docs ----
 _TAG_RULES = [("/auth", "auth"), ("/healthz", "health"), ("/readyz", "health"), ("/metrics", "health"),
