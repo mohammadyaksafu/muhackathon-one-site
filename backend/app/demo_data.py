@@ -50,7 +50,9 @@ def seed_demo(svc: IncidentService, *, fresh: bool = False) -> dict[str, Any]:
         return {"seeded": False, "reason": "already seeded", "incidents": [i["id"] for i in svc.list()]}
 
     for sid in ["A", "B", "C", "D", "E", "F", "G", "H"]:
-        svc.ingest(sid)
+        # explicit stable ids for the demo board (INC-A .. INC-H) so judges
+        # get linkable, documented ids; manual ingests keep unique per-run ids
+        svc.ingest(sid, iid=f"INC-{sid}")
 
     for iid, steps in DEMO_STEPS:
         for method, kwargs in steps:

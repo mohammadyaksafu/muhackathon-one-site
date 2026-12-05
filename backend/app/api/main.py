@@ -169,6 +169,8 @@ def get_incident(iid: str, user: dict = Depends(require("read"))):
 def ingest(scenario: str, user: dict = Depends(require("seed"))):
     if scenario not in SCENARIOS:
         raise NotFound("scenario", scenario)
+    # each ingest run gets a unique incident id (INC-{scenario}-{run}) so the
+    # board grows with every replay; the demo board seeds the stable INC-A..H
     return svc.ingest(scenario)
 
 

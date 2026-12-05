@@ -7,7 +7,7 @@ through the state machine. Execution against the mesh is simulated and labelled.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.adapters.fixtures import Scenario, load_scenario
@@ -33,9 +33,18 @@ class IncidentService:
         self.reasoner = get_reasoner(self.agent_cfg)
 
     # ---------- ingest / analyse ----------
-    def ingest(self, scenario_id: str, service: str = "payments-api") -> dict[str, Any]:
+    def ingest(self, scenario_id: str, service: str = "payments-api",
+               iid: str | None = None) -> dict[str, Any]:
+        """Run the full pipeline on a scenario and record it as an incident.
+
+        Incident ids are unique per run ("INC-{scenario}-{run}") so every ingest
+        lands on the board as its own row; the demo board passes explicit
+        "INC-{scenario}" ids so judges keep stable, linkable ids. A re-ingest
+        of the same scenario is a fresh incident, not an overwrite.
+        """
         sc = load_scenario(scenario_id)
-        iid = f"INC-{scenario_id}"
+        if iid is None:
+            iid = f"INC-{scenario_id}-{_short_run_id()}"
         obj = service_objective(self.slo, service)
 
         ind = compute_indicator(
@@ -257,3 +266,10 @@ def _summary(sc: Scenario, ind, attr, blast, plan) -> str:
     first = plan.actions[0].action if plan.actions else "none"
     return (f"{blast.severity}: user-visible {ind.user_error_rate:.3%} (burn {ind.burn_rate}x). "
             f"Cause: {cause}. Plan: {first} -> {plan.disposition}.")
+
+
+def _short_run_id() -> str:
+    """Short, URL-safe run suffix (timestamp + entropy) for unique incident ids."""
+    import secrets
+
+    return datetime.now(timezone.utc).strftime("%m%d%H%M") + "-" + secrets.token_hex(2)
