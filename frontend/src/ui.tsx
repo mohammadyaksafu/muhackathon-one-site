@@ -114,7 +114,7 @@ export function WorkflowRail({ active, done, failedAt, compact = false }:
               <motion.div
                 className={`grid h-9 w-9 place-items-center rounded-full border-2 text-[11px] font-bold transition-colors
                   ${failed ? "border-sev1 bg-sev1/20 text-sev1" : isDone ? "border-accent bg-accent text-white" : isNow ? "border-accent-soft bg-ink-800 text-accent-soft" : "border-ink-600 bg-ink-850 text-slate-600"}`}
-                animate={isNow && !failed ? { scale: [1, 1.12, 1], boxShadow: ["0 0 0 0 rgba(34,165,101,.6)", "0 0 0 10px rgba(34,165,101,0)", "0 0 0 0 rgba(34,165,101,0)"] } : { scale: 1 }}
+                animate={isNow && !failed ? { scale: [1, 1.12, 1], boxShadow: ["0 0 0 0 rgba(34,165,101,.6)", "0 0 0 10px rgba(34,166,101,0)", "0 0 0 0 rgba(34,166,101,0)"] } : { scale: 1 }}
                 transition={{ repeat: isNow ? Infinity : 0, duration: 1.6 }}>
                 {failed ? "!" : isDone ? "✓" : k + 1}
               </motion.div>
