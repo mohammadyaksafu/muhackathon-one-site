@@ -35,6 +35,7 @@ export default function Incidents() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string>("");
+  const [newRun, setNewRun] = useState(false);
   const t = useT();
 
   useEffect(() => {
@@ -54,7 +55,11 @@ export default function Incidents() {
     try { const u = await fn(); if (u?.id) { setInc(await api.getIncident(u.id)); openIncident(u.id); } await refresh(); if (ok) toast("ok", ok); }
     catch (e: any) { toast("err", `${e.status || ""} ${e.message}`); }
   };
-  const seed = async (s: string) => { setBusy(s); await act(() => api.ingest(s), `Seeded scenario ${s}`); setBusy(""); };
+  const seed = async (s: string) => {
+    setBusy(s);
+    await act(() => api.ingest(s, newRun), newRun ? `Scenario ${s} replayed as a new incident` : `Seeded scenario ${s}`);
+    setBusy("");
+  };
 
   const list = useMemo(() => incidents.filter((i) => {
     if (filter === "open" && i.status === "RESOLVED") return false;
@@ -75,10 +80,17 @@ export default function Incidents() {
           <div className="flex items-center justify-between">
             <div className="label">{t("Seed a scenario")}</div>
             {can(user?.role, "reset") && (
-              <button className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-sev1"
-                onClick={() => act(async () => { await api.reset(); openIncident(null); return undefined as any; }, "All data reset")}>
-                <RotateCcw size={12} /> {t("reset all")}
-              </button>
+              <div className="flex items-center gap-3">
+                <button className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-accent-soft"
+                  title={t("Wipe and re-seed the demo board (INC-A closed, INC-B auto-fixed, the rest open)")}
+                  onClick={() => act(async () => { await api.resetDemo(); openIncident(null); return undefined as any; }, t("Demo board re-seeded"))}>
+                  <RotateCcw size={12} /> {t("reset demo")}
+                </button>
+                <button className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-sev1"
+                  onClick={() => act(async () => { await api.reset(); openIncident(null); return undefined as any; }, "All data reset")}>
+                  <RotateCcw size={12} /> {t("reset all")}
+                </button>
+              </div>
             )}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -92,6 +104,11 @@ export default function Incidents() {
               </motion.button>
             ))}
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-400"
+            title={t("Off: re-seeding replaces INC-A. On: every replay is recorded as its own incident (INC-A-…)")}>
+            <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-600" checked={newRun} onChange={(e) => setNewRun(e.target.checked)} />
+            {t("New incident per replay")}
+          </label>
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input className="input py-2 pl-9" placeholder={t("Search incidents…")} value={q} onChange={(e) => setQ(e.target.value)} />

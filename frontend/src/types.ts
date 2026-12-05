@@ -45,6 +45,7 @@ export interface Incident {
   indicator: Indicator; attribution: Attribution; blast: Blast; plan: Plan;
   narrative: string; reasoning: Reasoning;
   recovery?: { verified: boolean; method: string } | null;
+  closure?: { by: string; budget_consumed_fraction: number } | null;
   history?: HistoryEvent[];
   learning?: Learning;
   ai_at_work?: any;
