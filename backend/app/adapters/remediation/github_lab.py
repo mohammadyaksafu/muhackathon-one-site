@@ -91,10 +91,13 @@ class GitHub:
         sha = self.call("GET", f"/git/ref/heads/{from_branch}")["object"]["sha"]
         self.call("POST", "/git/refs", {"ref": f"refs/heads/{name}", "sha": sha})
 
-    def put(self, path: str, text: str, blob_sha: str, branch: str, message: str) -> dict:
-        return self.call("PUT", f"/contents/{path}", {
-            "message": message, "branch": branch, "sha": blob_sha,
-            "content": base64.b64encode(text.encode()).decode()})
+    def put(self, path: str, text: str, blob_sha: str, branch: str, message: str,
+            author: Optional[dict] = None) -> dict:
+        body = {"message": message, "branch": branch, "sha": blob_sha,
+                "content": base64.b64encode(text.encode()).decode()}
+        if author:
+            body["author"] = body["committer"] = author
+        return self.call("PUT", f"/contents/{path}", body)
 
     def open_pr(self, head: str, title: str, body: str, base: str = "main") -> dict:
         owner = self.repo.split("/")[0]

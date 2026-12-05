@@ -180,6 +180,35 @@ def _access_lines(t0: datetime, t1: datetime, max_bytes: int = 16 * 1024 * 1024)
     return out
 
 
+POOL_VALUES = (10, 20, 30, 50, 100, 200)
+BOT_AUTHOR = {"name": "ci-bot-chaos", "email": "ci-bot-chaos@users.noreply.github.com"}
+
+
+def change_pool(value: int, bot: bool, actor: str, gh: Optional[GitHub] = None) -> dict[str, Any]:
+    """The console's "change it" card: commit `maxConnections: <value>` to the lab repo's main
+    branch, exactly what scripts/break.sh does from a terminal. As a bot the commit author is
+    ci-bot-chaos (at L3 the agent may fix it alone); otherwise the signed-in operator, so the
+    human-change hold applies. The GitOps sync applies it to Envoy within ~10 s."""
+    from app.adapters.remediation.github_lab import set_field
+    if value not in POOL_VALUES:
+        raise ValueError(f"maxConnections must be one of {POOL_VALUES}")
+    gh = gh or GitHub()
+    if not gh.configured:
+        raise GitHubError("MESH_LAB_REPO / MESH_LAB_TOKEN are not set (mesh-lab/.env)")
+    text, blob = gh.file(PATH)
+    new, old = set_field(text, FIELDS["maxConnections"], str(value))
+    if old is None:
+        raise GitHubError(f"maxConnections not found in {PATH}")
+    if old == str(value):
+        return {"changed": False, "value": value, "detail": f"maxConnections is already {value}"}
+    who = BOT_AUTHOR if bot else {"name": actor, "email": f"{re.sub(r'[^A-Za-z0-9._-]', '', actor) or 'operator'}@users.noreply.github.com"}
+    msg = f"tune ledger pool: maxConnections {value}" if value < int(old) else f"restore ledger pool: maxConnections {value}"
+    r = gh.put(PATH, new, blob, "main", msg, author=who)
+    c = (r or {}).get("commit") or {}
+    return {"changed": True, "before": int(old), "value": value, "author": who["name"], "bot": bot,
+            "sha": c.get("sha"), "url": c.get("html_url"), "message": msg}
+
+
 def build_scenario(svc, n: int, samples: list[dict], onset: float, gh: GitHub) -> dict[str, Any]:
     end = _now()
     start = min(datetime.fromtimestamp(onset - 60, timezone.utc), end - timedelta(seconds=90))

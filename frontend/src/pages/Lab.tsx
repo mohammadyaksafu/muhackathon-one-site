@@ -52,6 +52,25 @@ export default function Lab() {
   const [inc, setInc] = useState<any>(null);
   const [traj, setTraj] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [bot, setBot] = useState(false);
+  const [pushing, setPushing] = useState<number | null>(null);
+  const [level, setLevel] = useState<string>("");
+  const [lastPush, setLastPush] = useState<any>(null);
+  useEffect(() => { api.agentConfig().then((c: any) => setLevel(c?.autonomy?.level || "")).catch(() => {}); }, []);
+
+  const push = async (value: number, asBot = bot) => {
+    setPushing(value);
+    try {
+      const r = await api.labPool(value, asBot);
+      setLastPush(r);
+      toast("ok", r.changed ? `${t("Pushed")} ${String(r.sha || "").slice(0, 7)}: maxConnections ${r.before} → ${r.value} (${r.author})` : r.detail);
+    } catch (e: any) { toast("err", `${e.status || ""} ${e.message}`); }
+    setPushing(null);
+  };
+  const setL3 = async (lv: string) => {
+    try { await api.agentAutonomy(lv); setLevel(lv); toast("ok", `${t("Autonomy")} ${lv}`); }
+    catch (e: any) { toast("err", e.message); }
+  };
 
   const labIncidents = incidents.filter((i) => i.id.startsWith("INC-LAB-"))
     .sort((a, b) => Number(b.id.split("-").pop()) - Number(a.id.split("-").pop()));
@@ -111,6 +130,7 @@ export default function Lab() {
     st?.repo ? `git clone https://github.com/${st.repo}.git` : "git clone https://github.com/<you>/cha-bagan-mesh-lab.git",
     `cd ${repoDir}`,
     "./scripts/break.sh            # you: the agent asks you to approve",
+    "powershell -ExecutionPolicy Bypass -File scripts\break.ps1   # Windows",
     "./scripts/break.sh 20 --bot   # a bot: at L3 the agent fixes it alone",
   ];
 
@@ -164,7 +184,49 @@ export default function Lab() {
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <Card title="Break it from your terminal" icon={<Terminal size={16} />}>
+        <Card title="Break it: from here or your terminal" icon={<Terminal size={16} />}>
+          {(() => {
+            const cur = st?.sync?.limits?.maxConnections;
+            const allowed = can(user?.role, "execute") && st?.github;
+            return (
+              <div className="mb-3 space-y-2.5 rounded-lg border border-line bg-ink-800/50 p-3">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>{t("Set maxConnections in the repo")}</span>
+                  <span>{t("now")}: <b className={`font-mono ${cur && cur < 200 ? "text-sev1" : "text-accent-soft"}`}>{cur ?? "—"}</b></span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[10, 20, 30, 50].map((v) => (
+                    <button key={v} disabled={!allowed || pushing !== null || cur === v} onClick={() => push(v)}
+                      className={`rounded-md border px-2 py-1.5 font-mono text-sm transition disabled:opacity-40
+                        ${bot ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10" : "border-sev1/40 text-red-300 hover:bg-sev1/10"}`}>
+                      {pushing === v ? <Spinner /> : v}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                  <input type="checkbox" className="h-3.5 w-3.5 accent-amber-500" checked={bot} onChange={(e) => setBot(e.target.checked)} />
+                  <Bot size={12} /> {t("commit as a bot (ci-bot-chaos)")}
+                </label>
+                <div className="text-[10.5px] leading-snug text-slate-500">
+                  {bot
+                    ? <>{t("A bot change: at autonomy L3 the agent reverts it alone.")} {t("Autonomy")}: <b className="text-slate-300">{level || "—"}</b>
+                        {level !== "L3" && allowed && <button className="ml-1 text-amber-300 underline" onClick={() => setL3("L3")}>{t("set L3")}</button>}
+                        {level === "L3" && allowed && <button className="ml-1 text-slate-400 underline" onClick={() => setL3("L1")}>{t("back to L1")}</button>}</>
+                    : <>{t("Committed as you: the agent finds it and asks you to approve the revert.")}</>}
+                </div>
+                <button disabled={!allowed || pushing !== null || cur === 200} onClick={() => push(200, false)}
+                  className="w-full rounded-md border border-accent/40 py-1.5 text-[11px] text-accent-soft transition hover:bg-accent/10 disabled:opacity-40">
+                  {pushing === 200 ? <Spinner /> : t("Restore 200 (manual fix)")}
+                </button>
+                {lastPush?.url && (
+                  <a href={lastPush.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[10.5px] text-accent-soft hover:underline">
+                    <ExternalLink size={11} /> {String(lastPush.sha).slice(0, 7)} · {lastPush.message} · {lastPush.author}
+                  </a>
+                )}
+                {!st?.github && <div className="text-[10.5px] text-amber-300">{t("Set MESH_LAB_REPO and MESH_LAB_TOKEN in mesh-lab/.env to enable.")}</div>}
+              </div>
+            );
+          })()}
           <div className="space-y-1.5">
             {cmds.map((c) => (
               <button key={c} onClick={() => copy(c.split("  #")[0].trim())}

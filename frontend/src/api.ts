@@ -121,6 +121,7 @@ export const api = {
     req<any>("POST", "/agent/runs", { scenario, planner, pace_ms: paceMs }),
   incidentAgent: (id: string) => req<any>("GET", `/incidents/${id}/agent`),
   labStatus: () => req<any>("GET", "/lab/status"),
+  labPool: (value: number, bot: boolean) => req<any>("POST", "/lab/pool", { value, bot }),
   agentStream: async (id: string, on: (event: string, data: any) => void, signal?: AbortSignal) => {
     const headers: Record<string, string> = {};
     const tok = getToken();
