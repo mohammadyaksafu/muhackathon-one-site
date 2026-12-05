@@ -24,3 +24,6 @@ Thumbs.db
 
 backend/reports/
 .pytest_cache/
+
+# Personal account notes - never commit
+githubaccount.txt
