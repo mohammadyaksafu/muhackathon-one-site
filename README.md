@@ -1,10 +1,34 @@
+<div align="center">
+
 # CHA-BAGAN OPS AI
 
+### Agentic AI Incident Commander for a Service Mesh
+
+**A Team Quad Cortex project** · 🏆 **Champion, AI Builders Hackathon 2026**
+
+MU CSE Fest · Metropolitan University, Sylhet · Powered by Phitron
+
+[![Champion](https://img.shields.io/badge/AI%20Builders%20Hackathon%202026-Champion-F5B700?style=for-the-badge&logo=trophy&logoColor=white)](#team-quad-cortex)
+[![Team](https://img.shields.io/badge/Team-Quad%20Cortex-10B981?style=for-the-badge)](#team-quad-cortex)
 [![CI/CD](https://github.com/mohammadyaksafu/muhackathon-one-site/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/mohammadyaksafu/muhackathon-one-site/actions/workflows/ci-cd.yml)
 
-**Agentic AI Incident Commander for a Service Mesh** · AI Builders Hackathon 2026 (MU CSE Fest, Metropolitan University, Sylhet) · Powered by Phitron.
+[Live console](http://165.99.219.251:8096/) · [API docs](http://165.99.219.251:8096/api/docs) · [Judges' evidence](http://165.99.219.251:8096/mywork/) · [Team](#team-quad-cortex)
 
-🏆 **Champion — AI Builders Hackathon 2026** · built by **Team Quad Cortex** ([meet the team](#team-quad-cortex)).
+</div>
+
+---
+
+## Team Quad Cortex
+
+We are **Team Quad Cortex**, champions of the **AI Builders Hackathon 2026** (MU CSE Fest, Metropolitan University, Sylhet; powered by Phitron). CHA-BAGAN OPS AI is our winning build.
+
+| Member | GitHub |
+|---|---|
+| Mohammad Yak Safu | [@mohammadyaksafu](https://github.com/mohammadyaksafu) |
+| Ayman Chowdhury | [@ado1d](https://github.com/ado1d) |
+| Junayed | [@Junayed-SUST](https://github.com/Junayed-SUST) |
+
+---
 
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
 
@@ -21,6 +45,7 @@
 
 ## Contents
 
+0. [Team Quad Cortex](#team-quad-cortex)
 1. [What it does](#1-what-it-does)
 2. [How it works: the workflow, step by step](#2-how-it-works-the-workflow-step-by-step)
 3. [The bounded AI agent](#3-the-bounded-ai-agent)
@@ -33,7 +58,6 @@
 10. [Testing and CI/CD](#11-testing-and-cicd)
 11. [Project management](#12-project-management)
 12. [Documents](#13-documents) · [Dependencies](#14-external-dependencies) · [Attribution](#15-attribution)
-13. [Team Quad Cortex](#team-quad-cortex)
 
 ---
 
@@ -304,16 +328,12 @@ Every push and pull request runs the contracts, the full pytest suite, the front
 - Open-source libraries above, under their licences. Fonts: Inter, JetBrains Mono and Noto Sans Bengali via Fontsource.
 - AI assistance: parts of the code and documentation were written with Claude Code (Anthropic); those commits carry a `Co-Authored-By` trailer.
 
-## Team Quad Cortex
-
-🏆 **Champion, AI Builders Hackathon 2026** — MU CSE Fest, Metropolitan University, Sylhet · powered by Phitron.
-
-| Member | GitHub |
-|---|---|
-| Mohammad Yak Safu | [@mohammadyaksafu](https://github.com/mohammadyaksafu) |
-| Ayman Chowdhury | [@ado1d](https://github.com/ado1d) |
-| Junayed | [@Junayed-SUST](https://github.com/Junayed-SUST) |
-
 ---
 
 All times use **Bangladesh Standard Time (UTC+6)**; timestamps are stored in UTC.
+
+<div align="center">
+
+Built with ❤️ by <b>Team Quad Cortex</b> · 🏆 Champion, AI Builders Hackathon 2026
+
+</div>
