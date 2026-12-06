@@ -4,6 +4,8 @@
 
 **Agentic AI Incident Commander for a Service Mesh** · AI Builders Hackathon 2026 (MU CSE Fest, Metropolitan University, Sylhet) · Powered by Phitron.
 
+🏆 **Champion — AI Builders Hackathon 2026** · built by **Team Quad Cortex** ([meet the team](#team-quad-cortex)).
+
 > Fictional domain. "Kolapata Pay", every service, person, config and record in this project is hypothetical and exists only to give the challenge a concrete shape.
 
 | | |
@@ -31,6 +33,7 @@
 10. [Testing and CI/CD](#11-testing-and-cicd)
 11. [Project management](#12-project-management)
 12. [Documents](#13-documents) · [Dependencies](#14-external-dependencies) · [Attribution](#15-attribution)
+13. [Team Quad Cortex](#team-quad-cortex)
 
 ---
 
@@ -300,6 +303,16 @@ Every push and pull request runs the contracts, the full pytest suite, the front
 - Problem statement, baseline fixtures (A–H, I–Q, the LLM-fault fixture) and acceptance cases: AI Builders Hackathon 2026 organisers (MU CSE Fest, Metropolitan University, Sylhet; powered by Phitron). All names, services and records are fictional.
 - Open-source libraries above, under their licences. Fonts: Inter, JetBrains Mono and Noto Sans Bengali via Fontsource.
 - AI assistance: parts of the code and documentation were written with Claude Code (Anthropic); those commits carry a `Co-Authored-By` trailer.
+
+## Team Quad Cortex
+
+🏆 **Champion, AI Builders Hackathon 2026** — MU CSE Fest, Metropolitan University, Sylhet · powered by Phitron.
+
+| Member | GitHub |
+|---|---|
+| Mohammad Yak Safu | [@mohammadyaksafu](https://github.com/mohammadyaksafu) |
+| Ayman Chowdhury | [@ado1d](https://github.com/ado1d) |
+| Junayed | [@Junayed-SUST](https://github.com/Junayed-SUST) |
 
 ---
 
